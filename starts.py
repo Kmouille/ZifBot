@@ -11,8 +11,7 @@ from scripts.Affichage.password_access import Verification
 
 import scripts.bot.starts_bot as bot
 
-MAX_RESTARTS = 3    # limite pour l'option « redémarrer après une erreur »
-
+MAX_RESTARTS = 3
 
 class Window(CTk):
     def __init__(self):
@@ -29,22 +28,22 @@ class Window(CTk):
         )
         self.resizable(width=False, height=False)
         self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=0)  # menu fixe
-        self.grid_columnconfigure(1, weight=1)  # zone restante
+        self.grid_columnconfigure(0, weight=0)
+        self.grid_columnconfigure(1, weight=1)
         try:
             self.iconbitmap(str(icon))
         except Exception:
-            pass  # icône introuvable ou non gérée par le système
+            pass
 
-        # État partagé avec les pages (lu par HomeFrame, CommandsFrame...)
+
         self.bot_running = False
         self.started_at = None
         self.command_count = 0
         self.command_discord = 0
-        self.stop_requested = False  # vrai si l'utilisateur a demandé l'arrêt
+        self.stop_requested = False
 
-        # Le bot tourne dans un thread : il écrit dans cette file, l'UI la vide.
-        # La file accepte des textes (logs) ou des fonctions (à exécuter côté UI).
+
+
         self.bot_logs = queue.Queue()
 
         self.frames = {
@@ -121,7 +120,7 @@ class Window(CTk):
         """Exécuté dans un thread : bot.start() bloque jusqu'à l'arrêt du bot."""
         restarts = 0
         while True:
-            cfg = load_config()  # relue à chaque tour : les changements sont pris en compte
+            cfg = load_config()
             try:
                 ok = bot.start(
                     self.bot_logs.put,
@@ -136,7 +135,6 @@ class Window(CTk):
                 self.bot_logs.put(f"Erreur : {e}")
                 ok = False
 
-            # On ne relance que si le bot a planté, sans demande d'arrêt, et si l'option est active
             if ok is not False or self.stop_requested or not cfg["auto_restart"]:
                 break
             restarts += 1

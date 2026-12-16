@@ -4,7 +4,7 @@ import json
 import os
 
 import customtkinter as ctk
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 
 MAX_TENTATIVES = 5
 MIN_LONGUEUR = 4   # longueur minimale d'un nouveau mot de passe

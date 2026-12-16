@@ -1,7 +1,7 @@
 import json
 import os
 import customtkinter as ctk
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 DEFAULTS = {"token": "", "prefix": "!", "activity": "", "auto_restart": True, "verbose_logs": False, "auto_start": True}

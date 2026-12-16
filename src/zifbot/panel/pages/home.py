@@ -2,7 +2,7 @@ import os
 import time
 import customtkinter as ctk
 from PIL import Image
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -12,7 +12,7 @@ class HomeFrame(t.BasePage):
         super().__init__(master, "Accueil", "Vue d'ensemble de votre bot.", **kwargs)
 
         # Bouton paramètres, en haut à droite (suit le redimensionnement)
-        gear = Image.open(os.path.join(HERE, "parametre.jpg")).convert("RGBA")
+        gear = Image.open(os.path.join(HERE, os.pardir, "assets", "gear.png")).convert("RGBA")
         self.gear_image = ctk.CTkImage(light_image=gear, dark_image=gear, size=(26, 26))
         self.button_param = ctk.CTkButton(
             self, image=self.gear_image, text="", width=44, height=44, corner_radius=10,

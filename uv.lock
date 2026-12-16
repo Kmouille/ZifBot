@@ -1104,7 +1104,7 @@ wheels = [
 [[package]]
 name = "zifbot"
 version = "0.2.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "customtkinter" },
     { name = "discord-py" },

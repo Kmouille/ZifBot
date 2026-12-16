@@ -16,7 +16,7 @@ class MonBot(commands.Bot):
         self.command_callback = command_callback
 
     async def setup_hook(self):
-        for extension in ['scripts.bot.cogs.ticket.ticket', "scripts.bot.cogs.nom_serveur"]:
+        for extension in ['zifbot.bot.cogs.tickets', "zifbot.bot.cogs.servers"]:
             await self.load_extension(extension)
             self.log(f"Extension {extension} chargée.")
         await self.tree.sync()

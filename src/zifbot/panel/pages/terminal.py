@@ -1,6 +1,6 @@
 import time
 import customtkinter as ctk
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 
 HELP_LINES = [
     ("help", "affiche cette aide"),

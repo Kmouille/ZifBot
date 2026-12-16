@@ -1,6 +1,6 @@
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 import customtkinter as ctk
-import scripts.bot.starts_bot as bot
+import zifbot.bot.runner as bot
 
 
 class ServeurCard(ctk.CTkFrame):

@@ -1,5 +1,5 @@
 import customtkinter as ctk
-import scripts.Affichage.theme as t
+import zifbot.panel.theme as t
 
 
 class MenuFrame(ctk.CTkFrame):

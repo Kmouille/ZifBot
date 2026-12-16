@@ -2,7 +2,7 @@ import dataclasses
 
 import customtkinter as ctk
 
-from zifbot import token_store
+from zifbot import logging_setup, token_store
 from zifbot.panel import strings
 from zifbot.panel import tokens as tk
 from zifbot.panel import widgets as w
@@ -109,6 +109,7 @@ class ConfigPage(w.BasePage):
         except token_store.TokenStoreError as error:
             self._show_error(strings.TOKEN_NOT_SAVED.format(error=error))
             return
+        logging_setup.set_discord_verbose(settings.verbose_logs)  # takes effect now, even with the bot running
         self.token_entry.delete(0, "end")
         self._refresh_token_status()
         self._show_success(strings.CONFIG_SAVED)

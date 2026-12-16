@@ -70,7 +70,7 @@ TICKET_TRANSCRIPTS = "Joindre la transcription des tickets fermés au salon jour
 TICKET_TRANSCRIPTS_HINT = (
     "Demande l'intent Message Content : activez-le aussi dans le portail développeur Discord, onglet Bot."
 )
-VERBOSE_LOGS = "Afficher les logs détaillés de discord.py dans le terminal"
+VERBOSE_LOGS = "Logs détaillés : chaque événement reçu de Discord et chaque requête envoyée"
 SAVE_CONFIG = "Enregistrer la configuration"
 REVERT_CONFIG = "Annuler les modifications"
 CLEAR_TOKEN = "Effacer le token"
@@ -126,6 +126,16 @@ RUN_COMMAND = "Exécuter la commande"
 SHOW_HELP = "Afficher l'aide"
 TERMINAL_READY = "Terminal prêt. Tapez « help » pour voir les commandes."
 LEVEL_PREFIX = {"warning": "Attention · ", "error": "Erreur · "}
+SOURCE_LABELS = {
+    "discord": "Discord ›",
+    "bot": "Bot ›",
+    "request": "Bot → Discord ›",
+    "library": "discord.py ›",
+}
+SOURCE_LEGEND = (
+    "Discord › ce que Discord envoie au bot   ·   Bot › ce que le bot vérifie et décide   ·   "
+    "Bot → Discord › ce que le bot demande à Discord   ·   discord.py › la bibliothèque (connexion, reprises)"
+)
 HELP_TITLE = "Commandes disponibles :"
 HELP_LINES = (
     ("help", "affiche cette aide"),

@@ -18,7 +18,12 @@ TAG_COLOURS = {
     "warning": tk.WARNING_TEXT,
     "error": tk.DANGER_TEXT,
     "input": tk.INPUT_ECHO,
+    "source_discord": tk.SOURCE_DISCORD,
+    "source_bot": tk.SOURCE_BOT,
+    "source_request": tk.SOURCE_REQUEST,
+    "source_library": tk.MUTED,
 }
+SOURCE_LABEL_WIDTH = max(len(label) for label in strings.SOURCE_LABELS.values())
 
 
 def level_tag(level: int) -> str:
@@ -36,6 +41,9 @@ class TerminalPage(w.BasePage):
         self.on_toggle_bot = on_toggle_bot
 
         w.secondary_button(self.header_actions, strings.SHOW_HELP, self.show_help).pack()
+        w.label(self, strings.SOURCE_LEGEND, tk.SIZE_SMALL, tk.MUTED, anchor="w", justify="left", wraplength=760).pack(
+            fill="x", padx=tk.SPACE_8
+        )
 
         self.output = ctk.CTkTextbox(
             self,
@@ -82,12 +90,15 @@ class TerminalPage(w.BasePage):
         for tag, colour in TAG_COLOURS.items():
             text_widget.tag_config(tag, foreground=tk.resolve(colour))
 
-    def write(self, text: str, tag: str = "info", created: float | None = None) -> None:
+    def write(self, text: str, tag: str = "info", created: float | None = None, source: str = "") -> None:
         self._apply_tag_colours()
         text_widget = self.output._textbox  # private attribute
         self.output.configure(state="normal")
         stamp = time.strftime("%H:%M:%S", time.localtime(created or time.time()))
         text_widget.insert("end", f"{stamp}  ", "time")
+        if source in strings.SOURCE_LABELS:
+            label = strings.SOURCE_LABELS[source].ljust(SOURCE_LABEL_WIDTH)
+            text_widget.insert("end", f"{label}  ", f"source_{source}")
         text_widget.insert("end", strings.LEVEL_PREFIX.get(tag, "") + text + "\n", tag)
         line_count = int(text_widget.index("end-1c").split(".")[0])
         if line_count > MAX_LINES:
@@ -95,8 +106,8 @@ class TerminalPage(w.BasePage):
         self.output.configure(state="disabled")
         self.output.see("end")
 
-    def write_log(self, level: int, message: str, created: float) -> None:
-        self.write(message, level_tag(level), created)
+    def write_log(self, level: int, message: str, created: float, source: str = "") -> None:
+        self.write(message, level_tag(level), created, source)
 
     def clear(self) -> None:
         self.output.configure(state="normal")

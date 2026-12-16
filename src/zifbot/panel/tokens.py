@@ -23,6 +23,11 @@ INPUT_BORDER = ("#77778f", "#6a6a8c")  # 3.3:1 and more
 FOCUS_RING = ("#2f3df0", "#8f9bff")  # 5.7:1 and more
 INPUT_ECHO = ("#3341c9", "#8f9bff")
 
+# ── Terminal: who acted (always with a word label, never colour alone) ──
+SOURCE_DISCORD = ("#5b3fc4", "#b8a6ff")
+SOURCE_BOT = ("#0b6b66", "#4fd6c8")
+SOURCE_REQUEST = ("#a3247a", "#ff85cc")
+
 # ── Accent (one hue) ───────────────────────────────────────────────────
 ACCENT = ("#2f3df0", "#2f3df0")  # white text on it: 6.9:1
 ACCENT_HOVER = ("#2431c9", "#4755ff")  # white text: 8.9:1 / 5.2:1

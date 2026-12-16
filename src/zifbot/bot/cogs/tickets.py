@@ -2,7 +2,6 @@
 
 import asyncio
 import io
-import logging
 import re
 import time
 from datetime import UTC, datetime
@@ -11,9 +10,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from zifbot import trace
 from zifbot.storage import GuildSettings, Storage, Ticket
-
-logger = logging.getLogger(__name__)
 
 REASON_MAX_LENGTH = 200
 TRANSCRIPT_MESSAGE_LIMIT = 5000
@@ -133,6 +131,7 @@ class TicketView(discord.ui.View):
         if cog is None or interaction.guild is None:
             await interaction.response.send_message("Le système de tickets est indisponible.", ephemeral=True)
             return
+        trace.REQUEST.info("affiche à %s le formulaire « Ouvrir un ticket » (raison)", interaction.user)
         await interaction.response.send_modal(TicketReasonModal(cog))
 
 
@@ -144,11 +143,13 @@ class ConfirmCloseView(discord.ui.View):
 
     @discord.ui.button(label="Fermer et supprimer le salon", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        trace.BOT.info("%s a confirmé la fermeture de #%s", interaction.user, self.channel.name)
         await interaction.response.edit_message(content="Fermeture du ticket…", view=None)
         await self.cog.close_ticket(self.channel, closed_by=interaction.user, reason="")
 
     @discord.ui.button(label="Annuler", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        trace.BOT.info("%s a annulé la fermeture de #%s : rien ne change", interaction.user, self.channel.name)
         await interaction.response.edit_message(content="Fermeture annulée.", view=None)
 
 
@@ -222,6 +223,12 @@ class Tickets(commands.Cog):
             inactivity_days=current.inactivity_days if jours_inactivite is None else jours_inactivite,
         )
         await self.storage.save_guild_settings(updated)
+        trace.BOT.info(
+            "configuration de « %s » enregistrée en base : %s",
+            interaction.guild.name,
+            self._describe_settings(interaction.guild, updated).split(":\n", 1)[-1].replace("\n- ", " · ")[2:],
+        )
+        trace.REQUEST.info("répond à %s avec la configuration (message visible par lui seul)", interaction.user)
         await interaction.response.send_message(self._describe_settings(interaction.guild, updated), ephemeral=True)
 
     @staticmethod
@@ -255,21 +262,27 @@ class Tickets(commands.Cog):
         if not isinstance(channel, discord.abc.Messageable):
             await interaction.followup.send("Impossible d'envoyer un message dans ce salon.", ephemeral=True)
             return
+        trace.REQUEST.info(
+            "publie le message avec le bouton « Créer un ticket » %s", trace.where(channel, interaction.guild)
+        )
         try:
             await channel.send(embed=embed, view=TicketView())
         except discord.Forbidden:
+            trace.BOT.warning("Discord refuse : le bot n'a pas le droit d'écrire dans ce salon")
             await interaction.followup.send("Le bot n'a pas le droit d'écrire dans ce salon.", ephemeral=True)
             return
         await interaction.delete_original_response()
 
     async def cog_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         if isinstance(error, app_commands.MissingPermissions):
+            trace.BOT.info("refuse : %s n'est pas administrateur", interaction.user)
             await self._reply(interaction, "Il faut être administrateur pour utiliser cette commande.")
         else:
             raise error
 
     @staticmethod
     async def _reply(interaction: discord.Interaction, message: str) -> None:
+        trace.REQUEST.info("répond à %s (visible par lui seul) : « %s »", interaction.user, message)
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
@@ -281,8 +294,12 @@ class Tickets(commands.Cog):
             channel = guild.get_channel(ticket.channel_id)
             if isinstance(channel, discord.TextChannel):
                 return channel
+            trace.BOT.info("le ticket n°%d de %s n'a plus de salon : marqué fermé en base", ticket.number, member)
             await self.storage.close_ticket(ticket.channel_id, None, "Salon supprimé")
-        return find_open_ticket(guild, member)
+        channel = find_open_ticket(guild, member)
+        if channel is not None:
+            trace.BOT.info("ticket d'une ancienne version trouvé par son nom ou son sujet : #%s", channel.name)
+        return channel
 
     async def create_ticket(self, interaction: discord.Interaction, reason: str) -> None:
         guild = interaction.guild
@@ -290,13 +307,20 @@ class Tickets(commands.Cog):
         if guild is None or not isinstance(member, discord.Member):
             await interaction.response.send_message("Les tickets s'ouvrent sur un serveur.", ephemeral=True)
             return
+        trace.BOT.info("demande de ticket de %s, raison : « %s »", member, reason or "aucune")
+        trace.REQUEST.info("accuse réception (« le bot réfléchit… ») : Discord exige une réponse en moins de 3 s")
         await interaction.response.defer(ephemeral=True)
 
         # One lock per member: a double submit must not create two tickets.
         lock = self.creation_locks.setdefault((guild.id, member.id), asyncio.Lock())
+        if lock.locked():
+            trace.BOT.info("une autre demande de %s est en cours : celle-ci attend son tour", member)
         async with lock:
+            trace.BOT.info("vérifie en base que %s n'a pas déjà un ticket ouvert", member)
             existing = await self._open_ticket_channel(guild, member)
             if existing is not None:
+                trace.BOT.info("%s a déjà le ticket #%s : pas de nouveau salon", member, existing.name)
+                trace.REQUEST.info("répond à %s avec le lien de son ticket existant", member)
                 await interaction.followup.send(f"Tu as déjà un ticket ouvert : {existing.mention}", ephemeral=True)
                 return
 
@@ -317,6 +341,14 @@ class Tickets(commands.Cog):
             category = guild.get_channel(settings.category_id) if settings.category_id else None
 
             number = await self.storage.take_ticket_number(guild.id)
+            trace.BOT.info("numéro %d réservé en base pour ce serveur", number)
+            trace.REQUEST.info(
+                "crée le salon %s%s, caché à @everyone, visible par %s, %s et le bot",
+                ticket_channel_name(number),
+                f" dans la catégorie « {category.name} »" if isinstance(category, discord.CategoryChannel) else "",
+                member,
+                f"le rôle @{staff_role.name}" if staff_role else "les administrateurs (aucun rôle d'équipe configuré)",
+            )
             try:
                 channel = await guild.create_text_channel(
                     ticket_channel_name(number),
@@ -326,23 +358,31 @@ class Tickets(commands.Cog):
                     reason=f"Ticket demandé par {member}",
                 )
             except discord.Forbidden:
+                trace.BOT.warning("Discord refuse : il manque au bot la permission « Gérer les salons »")
                 await interaction.followup.send(
                     "Le bot n'a pas le droit de créer des salons. Prévenez un administrateur.", ephemeral=True
                 )
                 return
             except discord.HTTPException as error:
-                logger.warning("Création du ticket n°%d impossible : %s", number, error)
+                trace.BOT.warning("Discord refuse de créer le salon du ticket n°%d : %s", number, error)
                 await interaction.followup.send(
                     "Discord a refusé de créer le salon du ticket (catégorie pleine ?). Prévenez un administrateur.",
                     ephemeral=True,
                 )
                 return
+            trace.DISCORD.info("salon #%s créé", channel.name)
             await self.storage.add_ticket(guild.id, number, channel.id, member.id, reason)
+            trace.BOT.info("ticket n°%d enregistré en base (salon #%s, auteur %s)", number, channel.name, member)
 
         embed = discord.Embed(
             title=f"Ticket n°{number}", description=reason or "Sans raison donnée.", color=EMBED_COLOUR
         )
         embed.add_field(name="Demandé par", value=member.mention)
+        trace.REQUEST.info(
+            "poste l'accueil dans #%s avec les boutons « Prendre en charge » et « Fermer le ticket »%s",
+            channel.name,
+            f", et notifie @{staff_role.name}" if staff_role else "",
+        )
         try:
             await channel.send(
                 content=staff_role.mention if staff_role else None,
@@ -351,7 +391,8 @@ class Tickets(commands.Cog):
                 allowed_mentions=discord.AllowedMentions(roles=True),
             )
         except discord.HTTPException as error:
-            logger.warning("Message d'accueil du ticket n°%d impossible : %s", number, error)
+            trace.BOT.warning("Discord refuse le message d'accueil du ticket n°%d : %s", number, error)
+        trace.REQUEST.info("répond à %s avec le lien de son nouveau ticket", member)
         await interaction.followup.send(f"Ton ticket a été créé : {channel.mention}", ephemeral=True)
         await self._log(guild, settings, f"Ticket n°{number} ouvert par {member.mention} : {reason}")
 
@@ -366,9 +407,14 @@ class Tickets(commands.Cog):
             return None
         ticket = await self.storage.ticket_by_channel(channel.id)
         owner_id = ticket.owner_id if ticket else channel_owner_id(channel, member)
-        if owner_id is None:
+        if ticket is not None:
+            trace.BOT.info("#%s est le ticket n°%d en base, auteur <%d>", channel.name, ticket.number, ticket.owner_id)
+        elif owner_id is None:
+            trace.BOT.info("#%s n'est pas un ticket (ni en base, ni par son sujet ou son nom)", channel.name)
             await self._reply(interaction, "Ce salon n'est pas un ticket.")
             return None
+        else:
+            trace.BOT.info("#%s : ancien ticket sans ligne en base, reconnu par son sujet ou son nom", channel.name)
         settings = await self.storage.guild_settings(channel.guild.id)
         return channel, member, settings, ticket, owner_id
 
@@ -378,12 +424,15 @@ class Tickets(commands.Cog):
             return
         channel, member, settings, ticket, _owner_id = context
         if not is_staff(member, channel, settings):
+            trace.BOT.info("refuse : %s n'a ni le rôle d'équipe ni « Gérer les salons »", member)
             await self._reply(interaction, "Seule l'équipe du serveur peut prendre un ticket en charge.")
             return
         if ticket is not None and ticket.claimed_by == member.id:
             await self._reply(interaction, "Tu as déjà pris ce ticket en charge.")
             return
         await self.storage.claim(channel.id, member.id)
+        trace.BOT.info("%s noté en base comme responsable de #%s", member, channel.name)
+        trace.REQUEST.info("annonce dans #%s que %s prend le ticket en charge", channel.name, member)
         await interaction.response.send_message(f"{member.mention} prend en charge ce ticket.")
 
     async def ask_close(self, interaction: discord.Interaction) -> None:
@@ -391,14 +440,28 @@ class Tickets(commands.Cog):
         if context is None:
             return
         channel, member, settings, _ticket, owner_id = context
-        if not can_close_ticket(member, channel, settings, owner_id):
+        if not self._may_close(member, channel, settings, owner_id):
             await self._reply(interaction, "Seuls l'auteur du ticket et l'équipe du serveur peuvent le fermer.")
             return
+        trace.REQUEST.info("demande à %s de confirmer la fermeture (boutons visibles par lui seul, 60 s)", member)
         await interaction.response.send_message(
             "Fermer ce ticket ? Le salon et ses messages seront supprimés.",
             view=ConfirmCloseView(self, channel),
             ephemeral=True,
         )
+
+    @staticmethod
+    def _may_close(
+        member: discord.Member, channel: discord.TextChannel, settings: GuildSettings, owner_id: int | None
+    ) -> bool:
+        if owner_id == member.id:
+            trace.BOT.info("%s peut fermer : c'est l'auteur du ticket", member)
+            return True
+        if is_staff(member, channel, settings):
+            trace.BOT.info("%s peut fermer : membre de l'équipe", member)
+            return True
+        trace.BOT.info("refuse : %s n'est ni l'auteur ni de l'équipe", member)
+        return False
 
     @ticket_group.command(name="fermer", description="Fermer ce ticket")
     @app_commands.describe(raison="Pourquoi le ticket est fermé (visible dans le salon journal)")
@@ -407,7 +470,7 @@ class Tickets(commands.Cog):
         if context is None:
             return
         channel, member, settings, _ticket, owner_id = context
-        if not can_close_ticket(member, channel, settings, owner_id):
+        if not self._may_close(member, channel, settings, owner_id):
             await self._reply(interaction, "Seuls l'auteur du ticket et l'équipe du serveur peuvent le fermer.")
             return
         await interaction.response.send_message("Fermeture du ticket…", ephemeral=True)
@@ -420,13 +483,16 @@ class Tickets(commands.Cog):
             return
         channel, member, settings, _ticket, _owner_id = context
         if not is_staff(member, channel, settings):
+            trace.BOT.info("refuse : %s n'est pas de l'équipe", member)
             await self._reply(interaction, "Seule l'équipe du serveur peut ajouter un membre.")
             return
+        trace.REQUEST.info("donne à %s l'accès à #%s (voir, écrire, historique, fichiers)", membre, channel.name)
         try:
             await channel.set_permissions(
                 membre, view_channel=True, send_messages=True, read_message_history=True, attach_files=True
             )
         except discord.Forbidden:
+            trace.BOT.warning("Discord refuse : il manque au bot la permission « Gérer les rôles »")
             await self._reply(interaction, MISSING_MANAGE_ROLES)
             return
         await interaction.response.send_message(f"{membre.mention} a été ajouté au ticket.")
@@ -438,6 +504,7 @@ class Tickets(commands.Cog):
             return
         channel, member, settings, _ticket, owner_id = context
         if not is_staff(member, channel, settings):
+            trace.BOT.info("refuse : %s n'est pas de l'équipe", member)
             await self._reply(interaction, "Seule l'équipe du serveur peut retirer un membre.")
             return
         if membre.id == owner_id:
@@ -446,9 +513,11 @@ class Tickets(commands.Cog):
         if membre.id == channel.guild.me.id:
             await self._reply(interaction, "Le bot doit garder l'accès au ticket pour pouvoir le fermer.")
             return
+        trace.REQUEST.info("retire l'accès de %s à #%s", membre, channel.name)
         try:
             await channel.set_permissions(membre, overwrite=None)
         except discord.Forbidden:
+            trace.BOT.warning("Discord refuse : il manque au bot la permission « Gérer les rôles »")
             await self._reply(interaction, MISSING_MANAGE_ROLES)
             return
         await interaction.response.send_message(f"{membre.mention} a été retiré du ticket.")
@@ -456,6 +525,7 @@ class Tickets(commands.Cog):
     # ── Closing ────────────────────────────────────────────────────────
     async def close_ticket(self, channel: discord.TextChannel, closed_by: discord.abc.User | None, reason: str) -> None:
         if channel.id in self.closing_channel_ids:
+            trace.BOT.info("#%s est déjà en cours de fermeture : demande ignorée", channel.name)
             return  # the button, /ticket fermer and auto-close can race: the first one wins
         self.closing_channel_ids.add(channel.id)
         try:
@@ -471,7 +541,16 @@ class Tickets(commands.Cog):
         owner_id = ticket.owner_id if ticket else ticket_owner_id(channel)
         if owner_id == UNKNOWN_OWNER:
             owner_id = None
+        trace.BOT.info(
+            "ferme #%s, demandé par %s, raison : « %s »", channel.name, closed_by or "le contrôle d'inactivité", reason
+        )
 
+        trace.REQUEST.info(
+            "lit l'historique de #%s (jusqu'à %d messages)%s",
+            channel.name,
+            TRANSCRIPT_MESSAGE_LIMIT,
+            " pour la transcription" if self.transcripts_enabled else " pour compter les messages",
+        )
         lines: list[str] = []
         message_count = 0
         async for message in channel.history(limit=TRANSCRIPT_MESSAGE_LIMIT, oldest_first=True):
@@ -481,6 +560,11 @@ class Tickets(commands.Cog):
                 content = " ".join(part for part in (message.content, attachments) if part)
                 lines.append(f"[{utc_text(message.created_at)}] {message.author} : {content}")
 
+        trace.BOT.info(
+            "%d message(s) dans le ticket%s",
+            message_count,
+            ", transcription prête" if self.transcripts_enabled else " (transcription désactivée)",
+        )
         title = f"Ticket n°{ticket.number} fermé" if ticket else f"Ticket {channel.name} fermé"
         embed = discord.Embed(title=title, color=EMBED_COLOUR)
         embed.add_field(name="Auteur", value=f"<@{owner_id}>" if owner_id else "inconnu")
@@ -498,6 +582,8 @@ class Tickets(commands.Cog):
         await self._log(channel.guild, settings, embed=embed, file=transcript)
 
         await self.storage.close_ticket(channel.id, closed_by.id if closed_by else None, reason)
+        trace.BOT.info("ticket de #%s marqué fermé en base", channel.name)
+        trace.REQUEST.info("supprime le salon #%s et ses messages", channel.name)
         await channel.delete(reason=f"Ticket fermé par {closed_by or 'fermeture automatique'}")
 
     async def _log(
@@ -510,7 +596,9 @@ class Tickets(commands.Cog):
     ) -> None:
         channel = guild.get_channel(settings.log_channel_id) if settings.log_channel_id else None
         if not isinstance(channel, discord.TextChannel):
+            trace.BOT.info("aucun salon journal configuré sur « %s » : rien à y écrire", guild.name)
             return
+        trace.REQUEST.info("écrit dans le salon journal #%s%s", channel.name, " avec la transcription" if file else "")
         try:
             await channel.send(
                 content=text,
@@ -519,17 +607,23 @@ class Tickets(commands.Cog):
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException as error:
-            logger.warning("Journal des tickets impossible sur « %s » : %s", guild.name, error)
+            trace.BOT.warning("Discord refuse l'écriture dans le salon journal de « %s » : %s", guild.name, error)
 
     # ── Inactivity ─────────────────────────────────────────────────────
     @tasks.loop(minutes=INACTIVITY_CHECK_MINUTES)
     async def inactivity_check(self) -> None:
         now = time.time()
-        for ticket in await self.storage.open_tickets():
+        open_tickets = await self.storage.open_tickets()
+        trace.BOT.info(
+            "contrôle d'inactivité (toutes les %d min) : %d ticket(s) ouvert(s) en base",
+            INACTIVITY_CHECK_MINUTES,
+            len(open_tickets),
+        )
+        for ticket in open_tickets:
             try:
                 await self._check_ticket_activity(ticket, now)
             except discord.HTTPException as error:
-                logger.warning("Vérification d'inactivité du ticket n°%d impossible : %s", ticket.number, error)
+                trace.BOT.warning("vérification d'inactivité du ticket n°%d impossible : %s", ticket.number, error)
 
     @inactivity_check.before_loop
     async def before_inactivity_check(self) -> None:
@@ -542,28 +636,65 @@ class Tickets(commands.Cog):
         settings = await self.storage.guild_settings(guild.id)
         channel = guild.get_channel(ticket.channel_id)
         if not isinstance(channel, discord.TextChannel):
+            trace.BOT.info("le salon du ticket n°%d n'existe plus : ticket marqué fermé en base", ticket.number)
             await self.storage.close_ticket(ticket.channel_id, None, "Salon supprimé")
             return
         if settings.inactivity_days <= 0:
+            trace.BOT.debug("#%s : fermeture automatique désactivée sur ce serveur", channel.name)
             return
         if ticket.warning_message_id is not None and ticket.warned_at is not None:
             # Any message after the warning, whatever the clocks say, means someone answered.
             if channel.last_message_id not in (None, ticket.warning_message_id):
+                trace.BOT.info("#%s : quelqu'un a répondu après l'avertissement, le ticket reste ouvert", channel.name)
                 await self.storage.mark_warned(channel.id, None, None)
             elif now - ticket.warned_at >= INACTIVITY_WARNING_SECONDS:
+                trace.BOT.info("#%s : aucune réponse 24 h après l'avertissement, fermeture", channel.name)
                 await self.close_ticket(channel, closed_by=None, reason="Inactivité")
+            else:
+                trace.BOT.debug("#%s : averti, attend une réponse", channel.name)
             return
         last_activity = (
             discord.utils.snowflake_time(channel.last_message_id).timestamp()
             if channel.last_message_id
             else ticket.created_at
         )
+        idle_hours = (now - last_activity) / 3600
         if now - last_activity >= settings.inactivity_days * 86400:
+            trace.BOT.info(
+                "#%s : aucun message depuis %.0f h (limite %d j), avertissement",
+                channel.name,
+                idle_hours,
+                settings.inactivity_days,
+            )
+            trace.REQUEST.info("poste l'avertissement dans #%s et mentionne l'auteur", channel.name)
             warning = await channel.send(
                 f"<@{ticket.owner_id}> Ce ticket n'a pas eu de message depuis {settings.inactivity_days} jour(s). "
                 "Il sera fermé dans 24 h sans nouvelle réponse."
             )
             await self.storage.mark_warned(channel.id, warning.created_at.timestamp(), warning.id)
+            trace.BOT.info("avertissement noté en base : fermeture dans 24 h sans réponse")
+        else:
+            trace.BOT.debug("#%s : dernier message il y a %.0f h, rien à faire", channel.name, idle_hours)
+
+    # ── Events from Discord in ticket channels ─────────────────────────
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        channel = message.channel
+        if message.author.bot or not isinstance(channel, discord.TextChannel) or not channel.name.startswith("ticket-"):
+            return
+        trace.DISCORD.info("nouveau message de %s dans #%s", message.author, channel.name)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        if channel.id in self.closing_channel_ids:
+            trace.DISCORD.info("salon #%s supprimé, comme demandé", channel.name)
+            return
+        ticket = await self.storage.ticket_by_channel(channel.id)
+        if ticket is None:
+            return
+        trace.DISCORD.info("le salon #%s a été supprimé par quelqu'un sur le serveur", channel.name)
+        await self.storage.close_ticket(channel.id, None, "Salon supprimé")
+        trace.BOT.info("le ticket n°%d était encore ouvert : marqué fermé en base", ticket.number)
 
 
 async def setup(bot: commands.Bot) -> None:

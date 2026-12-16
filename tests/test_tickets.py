@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
@@ -284,3 +285,15 @@ async def test_the_bot_cannot_be_removed_from_a_ticket(cog, storage):
     interaction = fake_interaction(guild, staff, channel)
     await cog.remove_member.callback(cog, interaction, bot_member)
     channel.set_permissions.assert_not_awaited()
+
+
+async def test_ticket_creation_tells_who_does_what(cog, storage, caplog):
+    caplog.set_level(logging.INFO, logger="zifbot.trace")
+    guild = fake_guild()
+    await cog.create_ticket(fake_interaction(guild, fake_member(42)), "aide")
+    steps = [(record.name.rsplit(".", 1)[-1], record.getMessage()) for record in caplog.records]
+    sources = [source for source, _message in steps]
+    assert sources.index("request") < sources.index("discord")  # the bot asks, then Discord confirms
+    messages = " | ".join(message for _source, message in steps)
+    for expected in ("numéro 1 réservé", "crée le salon ticket-0001", "salon #ticket-0001 créé", "enregistré en base"):
+        assert expected in messages

@@ -148,7 +148,7 @@ class PanelApp(ctk.CTk):
 
     def _handle(self, event) -> None:
         if isinstance(event, LogEvent):
-            self.terminal.write_log(event.level, event.message, event.created)
+            self.terminal.write_log(event.level, event.message, event.created, event.source)
         elif isinstance(event, StateEvent):
             self.home.set_state(event.state, event.detail)
             self.sidebar.set_state(event.state)

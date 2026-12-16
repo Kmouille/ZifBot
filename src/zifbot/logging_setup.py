@@ -5,7 +5,7 @@ import logging.handlers
 import queue
 import sys
 
-from zifbot import paths
+from zifbot import paths, trace
 from zifbot.events import LogEvent
 
 LOG_FILE_NAME = "zifbot.log"
@@ -20,16 +20,20 @@ class PanelHandler(logging.Handler):
     """Sends records to the panel's event queue; the panel thread displays them."""
 
     def __init__(self, events: queue.Queue):
-        super().__init__(level=logging.INFO)
+        super().__init__(level=logging.DEBUG)  # the logger levels decide; DEBUG lines come with "logs détaillés"
         self.events = events
         self.setFormatter(logging.Formatter("%(message)s"))
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            message = self.format(record)
-            if record.name.startswith("discord"):
-                message = f"[{record.name}] {message}"
-            self.events.put(LogEvent(level=record.levelno, message=message, created=record.created))
+            self.events.put(
+                LogEvent(
+                    level=record.levelno,
+                    message=self.format(record),
+                    created=record.created,
+                    source=trace.source_of(record.name),
+                )
+            )
         except Exception:
             self.handleError(record)
 
@@ -59,9 +63,12 @@ def setup_logging(console: bool = False, panel_events: queue.Queue | None = None
         for handler in handlers:
             logger.addHandler(handler)
     logging.getLogger("zifbot").setLevel(logging.INFO)
+    logging.getLogger("discord.http").addFilter(trace.RequestTraceFilter())
     set_discord_verbose(False)
 
 
 def set_discord_verbose(verbose: bool) -> None:
-    """discord.py logs its connection details at INFO; show them only when asked."""
+    """Detailed logs: discord.py's own INFO lines, every gateway event and every HTTP request with its answer."""
     logging.getLogger("discord").setLevel(logging.INFO if verbose else logging.WARNING)
+    logging.getLogger("discord.http").setLevel(logging.DEBUG if verbose else logging.NOTSET)
+    logging.getLogger(trace.TRACE_ROOT).setLevel(logging.DEBUG if verbose else logging.NOTSET)

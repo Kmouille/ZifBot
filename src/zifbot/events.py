@@ -17,6 +17,7 @@ class LogEvent:
     level: int
     message: str
     created: float
+    source: str = ""  # trace.SOURCE_*: who acted (Discord, the bot, a bot request, discord.py); "" = the panel
 
 
 @dataclass(frozen=True)

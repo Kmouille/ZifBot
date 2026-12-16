@@ -20,6 +20,13 @@ Au premier lancement, le panneau demande de créer un mot de passe. Collez ensui
 Configuration : il est rangé dans le trousseau du système (Gestionnaire d'identification Windows, Trousseau macOS,
 Secret Service sous Linux), jamais dans un fichier.
 
+## Ajouter le bot à un serveur
+
+Démarrez le bot, puis dans **Serveurs** cliquez sur « Inviter le bot sur un serveur ». Le lien s'ouvre dans le
+navigateur (il est aussi copié) : choisissez un serveur où vous avez la permission « Gérer le serveur », puis autorisez.
+Le lien demande seulement ce dont les tickets ont besoin : voir les salons, gérer les salons, gérer les rôles,
+envoyer des messages, intégrer des liens, joindre des fichiers, lire l'historique.
+
 ## Tickets sur Discord
 
 | Commande | Qui | Effet |

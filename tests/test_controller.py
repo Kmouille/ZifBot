@@ -224,3 +224,23 @@ def test_request_cancelled_by_a_stop_reaches_the_error_path():
     future = controller._submit(never_ends)
     controller.shutdown()
     assert future.cancelled()
+
+
+def test_invite_link_has_the_ticket_permissions_and_commands():
+    from urllib.parse import parse_qs, urlparse
+
+    import discord
+
+    from zifbot.bot.client import INVITE_PERMISSIONS, invite_url
+
+    query = parse_qs(urlparse(invite_url(123456789)).query)
+    assert query["client_id"] == ["123456789"]
+    assert set(query["scope"][0].split()) == {"bot", "applications.commands"}
+    permissions = discord.Permissions(int(query["permissions"][0]))
+    assert permissions == INVITE_PERMISSIONS
+    assert permissions.manage_channels and permissions.manage_roles and not permissions.administrator
+
+
+def test_no_invite_link_while_offline():
+    controller, _events = make_controller()
+    assert controller.invite_url is None

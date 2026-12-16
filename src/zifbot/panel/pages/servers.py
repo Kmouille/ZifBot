@@ -1,4 +1,5 @@
 import io
+import webbrowser
 
 import customtkinter as ctk
 from PIL import Image
@@ -62,8 +63,10 @@ class ServersPage(w.BasePage):
         self.on_navigate = on_navigate
         self.loading = False
 
+        self.invite_button = w.secondary_button(self.header_actions, strings.INVITE_BOT, self.open_invite)
+        self.invite_button.pack(side="left", padx=(0, tk.SPACE_2))
         self.refresh_button = w.secondary_button(self.header_actions, strings.REFRESH_SERVERS, self.refresh)
-        self.refresh_button.pack()
+        self.refresh_button.pack(side="left")
 
         self.feedback = w.label(self, "", tk.SIZE_SMALL, tk.SUCCESS_TEXT, anchor="w", justify="left", wraplength=560)
         self.feedback.pack(anchor="w", padx=tk.SPACE_8)
@@ -90,7 +93,18 @@ class ServersPage(w.BasePage):
         if action_text and action:
             w.secondary_button(box, action_text, action).pack(anchor="w", pady=(tk.SPACE_3, 0))
 
+    def open_invite(self) -> None:
+        url = self.controller.invite_url
+        if url is None:
+            self._feedback(strings.SERVERS_OFFLINE, tk.DANGER_TEXT)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(url)
+        opened = webbrowser.open(url)
+        self._feedback((strings.INVITE_OPENED if opened else strings.INVITE_COPIED).format(url=url), tk.SUCCESS_TEXT)
+
     def refresh(self) -> None:
+        self.invite_button.configure(state="normal" if self.controller.state is BotState.ONLINE else "disabled")
         if self.loading:
             return
         if self.controller.state is not BotState.ONLINE:
@@ -113,7 +127,7 @@ class ServersPage(w.BasePage):
     def _show_guilds(self, guilds: list[GuildInfo]) -> None:
         self._done_loading()
         if not guilds:
-            self._message(strings.SERVERS_EMPTY)
+            self._message(strings.SERVERS_EMPTY, action_text=strings.INVITE_BOT, action=self.open_invite)
             return
         self._clear()
         for guild in guilds:

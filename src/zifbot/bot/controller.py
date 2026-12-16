@@ -18,7 +18,7 @@ from typing import Any
 import discord
 
 from zifbot import logging_setup, token_store
-from zifbot.bot.client import BotListener, ClientFactory, ZifBot, create_client
+from zifbot.bot.client import BotListener, ClientFactory, ZifBot, create_client, invite_url
 from zifbot.events import BotState, CommandUsedEvent, GuildCountEvent, GuildInfo, StateEvent
 from zifbot.settings import Settings, load_settings
 
@@ -78,6 +78,14 @@ class BotController(BotListener):
             return None
         latency = client.latency
         return None if latency != latency else round(latency * 1000)  # NaN before the first heartbeat
+
+    @property
+    def invite_url(self) -> str | None:
+        """Invite link built from the connected bot's application id; None until it is online."""
+        client = self._client
+        if client is None or not client.is_ready() or client.application_id is None:
+            return None
+        return invite_url(client.application_id)
 
     # ── BotListener: called on the bot thread ──────────────────────────
     def on_ready(self, guild_count: int) -> None:

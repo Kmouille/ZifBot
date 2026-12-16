@@ -15,6 +15,26 @@ from zifbot.storage import Storage
 logger = logging.getLogger(__name__)
 
 EXTENSIONS = ("zifbot.bot.cogs.tickets",)
+
+# What the ticket system needs on a server: create and delete ticket channels, set who sees them, post and read.
+INVITE_PERMISSIONS = discord.Permissions(
+    view_channel=True,
+    manage_channels=True,
+    manage_roles=True,
+    send_messages=True,
+    embed_links=True,
+    attach_files=True,
+    read_message_history=True,
+)
+
+
+def invite_url(application_id: int) -> str:
+    """Link a server admin opens to add the bot, with its slash commands and the permissions above."""
+    return discord.utils.oauth_url(
+        application_id, permissions=INVITE_PERMISSIONS, scopes=("bot", "applications.commands")
+    )
+
+
 COMMANDS_HASH_FILE_NAME = "commands.sha256"
 
 

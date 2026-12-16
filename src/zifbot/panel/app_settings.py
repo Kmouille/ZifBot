@@ -10,10 +10,32 @@ from zifbot.panel import tokens as tk
 from zifbot.panel import widgets as w
 from zifbot.settings import UI_SCALINGS, Settings, load_settings, save_settings
 
+BASE_PIXELS_PER_INCH = 96  # 100 % on every desktop
+MAXIMUM_DISPLAY_SCALE = 4.0
+
+
+def display_scale(pixels_per_inch: float, windowing_system: str) -> float:
+    """Scale of the screen, rounded to a quarter: 2.0 on a 192 DPI screen.
+
+    customtkinter reads it itself on Windows, and macOS scales on its own, but on Linux (X11, and XWayland
+    without upscaling) it assumes 100 %, so the panel is half size on a HiDPI screen. Tk knows the DPI there
+    (from Xft.dpi or the screen size in mm): use it.
+    """
+    if windowing_system != "x11" or pixels_per_inch <= 0:
+        return 1.0
+    scale = round(pixels_per_inch / BASE_PIXELS_PER_INCH * 4) / 4
+    return min(max(scale, 1.0), MAXIMUM_DISPLAY_SCALE)
+
+
+def window_display_scale(window: ctk.CTk) -> float:
+    return display_scale(window.winfo_fpixels("1i"), str(window.tk.call("tk", "windowingsystem")))
+
 
 def apply_panel_settings(window: ctk.CTk, settings: Settings) -> None:
     ctk.set_appearance_mode(settings.appearance)
-    ctk.set_widget_scaling(settings.ui_scaling / 100)
+    screen_scale = window_display_scale(window)
+    ctk.set_window_scaling(screen_scale)
+    ctk.set_widget_scaling(screen_scale * settings.ui_scaling / 100)
     window.attributes("-topmost", settings.always_on_top)
 
 

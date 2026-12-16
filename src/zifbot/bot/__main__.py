@@ -31,7 +31,7 @@ def main() -> int:
         logger.error("Aucun token : définissez DISCORD_TOKEN, ou enregistrez-le depuis le panneau.")
         return 2
     try:
-        ZifBot(listener=BotListener(), activity_text=settings.activity).run(token, log_handler=None)
+        ZifBot(listener=BotListener(), settings=settings).run(token, log_handler=None)
     except discord.LoginFailure:
         logger.error("Token refusé par Discord. Vérifiez DISCORD_TOKEN.")
         return 2

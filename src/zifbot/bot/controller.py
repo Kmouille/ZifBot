@@ -190,7 +190,7 @@ class BotController(BotListener):
             self._close_task = None
 
     async def _session(self, token: str, settings: Settings) -> None:
-        client = self.client_factory(self, settings.activity)
+        client = self.client_factory(self, settings)
         self._client = client
         self._loop = asyncio.get_running_loop()
         if self._stop_requested.is_set():  # stop() ran before the loop was published

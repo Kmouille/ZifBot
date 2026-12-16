@@ -24,6 +24,7 @@ class Settings:
     auto_start: bool = True
     auto_restart: bool = True
     verbose_logs: bool = False
+    ticket_transcripts: bool = False  # needs the Message Content intent
     # Panel
     appearance: str = "system"
     ui_scaling: int = 100

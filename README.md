@@ -20,6 +20,21 @@ Au premier lancement, le panneau demande de créer un mot de passe. Collez ensui
 Configuration : il est rangé dans le trousseau du système (Gestionnaire d'identification Windows, Trousseau macOS,
 Secret Service sous Linux), jamais dans un fichier.
 
+## Tickets sur Discord
+
+| Commande | Qui | Effet |
+| --- | --- | --- |
+| `/tickets config` | administrateurs | rôle d'équipe, catégorie, salon journal, fermeture après N jours sans message |
+| `/tickets message` | administrateurs | publie le bouton « Créer un ticket » dans le salon |
+| `/ticket fermer [raison]` | auteur ou équipe | ferme le ticket et le note dans le salon journal |
+| `/ticket ajouter` / `retirer` | équipe | donne ou retire l'accès d'un membre au ticket |
+
+Chaque ticket a un numéro (`ticket-0042`), un motif et un bouton « Prendre en charge ». La transcription des
+tickets fermés est désactivée par défaut : elle demande l'intent privilégié Message Content (case dans
+Configuration, et dans le portail développeur Discord, onglet Bot).
+
+Les tickets et réglages par serveur sont dans `zifbot.db` (SQLite), dans le dossier de données de l'utilisateur.
+
 ## Lancer le bot seul, sur un serveur
 
 ```sh

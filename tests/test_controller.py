@@ -26,7 +26,7 @@ class FakeClient:
 
     created: ClassVar[list["FakeClient"]] = []
 
-    def __init__(self, listener, activity, behaviour="online", connect_seconds=0.05):
+    def __init__(self, listener, settings, behaviour="online", connect_seconds=0.05):
         FakeClient.created.append(self)
         self.listener, self.behaviour, self.connect_seconds = listener, behaviour, connect_seconds
         self.ready = False
@@ -79,7 +79,7 @@ def make_controller(behaviour="online", token: str | None = "token", settings=No
         events,
         settings_loader=lambda: settings or Settings(),
         token_loader=lambda: token,
-        client_factory=lambda listener, activity: FakeClient(listener, activity, behaviour, connect_seconds),  # type: ignore[arg-type]
+        client_factory=lambda listener, settings: FakeClient(listener, settings, behaviour, connect_seconds),  # type: ignore[arg-type]
     )
     return created, events
 

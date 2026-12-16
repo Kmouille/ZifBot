@@ -9,6 +9,8 @@ import discord
 from discord.ext import commands
 
 from zifbot import paths
+from zifbot.settings import Settings
+from zifbot.storage import Storage
 
 logger = logging.getLogger(__name__)
 
@@ -26,17 +28,28 @@ class BotListener:
     def on_command_used(self, command_name: str) -> None: ...
 
 
+def bot_intents(transcripts_enabled: bool) -> discord.Intents:
+    """No privileged intent by default. Ticket transcripts need Message Content, enabled in the developer portal."""
+    intents = discord.Intents.default()
+    intents.message_content = transcripts_enabled
+    return intents
+
+
 class ZifBot(commands.Bot):
-    def __init__(self, listener: BotListener | None = None, activity_text: str = "", **kwargs):
+    def __init__(self, listener: BotListener | None = None, settings: Settings | None = None, **kwargs):
+        settings = settings or Settings()
         super().__init__(
             command_prefix=commands.when_mentioned,
-            intents=discord.Intents.default(),  # no privileged intent: only slash commands and buttons
-            activity=discord.Game(activity_text) if activity_text else None,
+            intents=bot_intents(settings.ticket_transcripts),
+            activity=discord.Game(settings.activity) if settings.activity else None,
             **kwargs,
         )
         self.listener = listener or BotListener()
+        self.transcripts_enabled = settings.ticket_transcripts
+        self.storage: Storage | None = None
 
     async def setup_hook(self) -> None:
+        self.storage = await Storage.open()
         for extension in EXTENSIONS:
             await self.load_extension(extension)
             logger.info("Extension %s chargée.", extension)
@@ -65,6 +78,12 @@ class ZifBot(commands.Bot):
         logger.info("%d commande(s) slash synchronisée(s) avec Discord.", len(synced))
         return len(synced)
 
+    async def close(self) -> None:
+        await super().close()
+        if self.storage is not None:
+            await self.storage.close()
+            self.storage = None
+
     async def on_ready(self) -> None:
         logger.info("Bot connecté : %s, sur %d serveur(s).", self.user, len(self.guilds))
         self.listener.on_ready(len(self.guilds))
@@ -81,8 +100,8 @@ class ZifBot(commands.Bot):
         self.listener.on_command_used(command.qualified_name)
 
 
-ClientFactory = Callable[[BotListener, str], ZifBot]
+ClientFactory = Callable[[BotListener, Settings], ZifBot]
 
 
-def create_client(listener: BotListener, activity_text: str) -> ZifBot:
-    return ZifBot(listener=listener, activity_text=activity_text)
+def create_client(listener: BotListener, settings: Settings) -> ZifBot:
+    return ZifBot(listener=listener, settings=settings)

@@ -35,6 +35,11 @@ class ConfigPage(w.BasePage):
         self.auto_restart.pack(anchor="w", pady=tk.SPACE_2)
         self.verbose_logs = w.switch(fields, strings.VERBOSE_LOGS)
         self.verbose_logs.pack(anchor="w", pady=tk.SPACE_2)
+        self.ticket_transcripts = w.switch(fields, strings.TICKET_TRANSCRIPTS)
+        self.ticket_transcripts.pack(anchor="w", pady=(tk.SPACE_2, 0))
+        w.label(fields, strings.TICKET_TRANSCRIPTS_HINT, tk.SIZE_SMALL, tk.MUTED, anchor="w", justify="left").pack(
+            anchor="w", padx=(52, 0)
+        )
 
         buttons = ctk.CTkFrame(self, fg_color="transparent")
         buttons.pack(fill="x", padx=tk.SPACE_8)
@@ -69,6 +74,7 @@ class ConfigPage(w.BasePage):
             (self.auto_start, settings.auto_start),
             (self.auto_restart, settings.auto_restart),
             (self.verbose_logs, settings.verbose_logs),
+            (self.ticket_transcripts, settings.ticket_transcripts),
         ):
             (switch.select if value else switch.deselect)()
         self._refresh_token_status()
@@ -91,6 +97,7 @@ class ConfigPage(w.BasePage):
             auto_start=bool(self.auto_start.get()),
             auto_restart=bool(self.auto_restart.get()),
             verbose_logs=bool(self.verbose_logs.get()),
+            ticket_transcripts=bool(self.ticket_transcripts.get()),
         )
         try:
             save_settings(settings)

@@ -66,6 +66,10 @@ ACTIVITY_LABEL = "Statut affiché sur Discord"
 ACTIVITY_PLACEHOLDER = "Ex. : joue à Valorant"
 AUTO_START = "Démarrer le bot au déverrouillage du panneau"
 AUTO_RESTART = "Redémarrer automatiquement après une erreur"
+TICKET_TRANSCRIPTS = "Joindre la transcription des tickets fermés au salon journal"
+TICKET_TRANSCRIPTS_HINT = (
+    "Demande l'intent Message Content : activez-le aussi dans le portail développeur Discord, onglet Bot."
+)
 VERBOSE_LOGS = "Afficher les logs détaillés de discord.py dans le terminal"
 SAVE_CONFIG = "Enregistrer la configuration"
 REVERT_CONFIG = "Annuler les modifications"

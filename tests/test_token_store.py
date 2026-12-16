@@ -39,3 +39,9 @@ def test_keyring_failure_becomes_token_store_error(memory_keyring, monkeypatch):
 )
 def test_looks_like_token(text, expected):
     assert token_store.looks_like_token(text) is expected
+
+
+def test_a_keyring_that_drops_the_token_is_reported(memory_keyring, monkeypatch):
+    monkeypatch.setattr(memory_keyring, "set_password", lambda *_arguments: None)  # like the null backend
+    with pytest.raises(token_store.TokenStoreError):
+        token_store.set_token(VALID_LOOKING_TOKEN)

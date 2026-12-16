@@ -1,5 +1,6 @@
 """The panel window: pages, lock, and the link to the bot controller."""
 
+import gc
 import logging
 import queue
 from importlib import resources
@@ -25,6 +26,7 @@ from zifbot.settings import load_settings
 logger = logging.getLogger("zifbot.panel")
 
 EVENT_POLL_MILLISECONDS = 100
+GARBAGE_COLLECT_MILLISECONDS = 1000
 MINIMUM_WIDTH, MINIMUM_HEIGHT = 900, 600
 
 
@@ -69,6 +71,11 @@ class PanelApp(ctk.CTk):
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(EVENT_POLL_MILLISECONDS, self._drain_events)
+        # Tk objects (fonts, images) must be freed on this thread. The cycle collector runs on whichever thread
+        # happens to allocate, the bot thread included, where freeing a Tk font waits for this thread: a deadlock
+        # whenever this thread waits for the bot (closing the window). So cycles are collected here only.
+        gc.disable()
+        self.after(GARBAGE_COLLECT_MILLISECONDS, self._collect_garbage)
         for message in migrate.migrate_legacy_files():
             logger.info(message)
         self.lock()
@@ -123,6 +130,10 @@ class PanelApp(ctk.CTk):
             self.home.set_command_count(0)
             self.controller.start()
 
+    def _collect_garbage(self) -> None:
+        gc.collect()
+        self.after(GARBAGE_COLLECT_MILLISECONDS, self._collect_garbage)
+
     def _drain_events(self) -> None:
         while True:
             try:
@@ -158,6 +169,7 @@ class PanelApp(ctk.CTk):
         if not self.controller.shutdown():
             logger.warning("Le bot ne s'est pas arrêté à temps.")
         self.destroy()
+        gc.enable()
 
 
 def main() -> None:

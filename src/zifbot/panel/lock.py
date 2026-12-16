@@ -54,6 +54,8 @@ class LockScreen(ctk.CTkFrame):
         self.after(50, self.password_entry.focus)
 
     def submit(self) -> None:
+        if self.countdown_job is not None:
+            return  # locked out: Enter on the disabled field must not start another countdown
         if self.creating:
             self._create()
         else:
@@ -93,6 +95,7 @@ class LockScreen(ctk.CTkFrame):
 
     def _countdown(self, seconds: int) -> None:
         if seconds <= 0:
+            self.countdown_job = None
             self.submit_button.configure(state="normal")
             self.password_entry.configure(state="normal")
             self._message("")

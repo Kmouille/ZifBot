@@ -12,6 +12,10 @@ from zifbot.panel import tokens as tk
 FUTURE_POLL_MILLISECONDS = 100
 
 
+class BotStoppedError(Exception):
+    """A request to the bot was cancelled because the bot stopped."""
+
+
 # ── Keyboard access ────────────────────────────────────────────────────
 # customtkinter draws buttons and switches on a canvas that never takes focus. These helpers make the
 # canvas a Tab stop, draw a 2 px focus ring while it has keyboard focus, and activate it with Space or Enter.
@@ -200,6 +204,9 @@ def when_done(widget, future: concurrent.futures.Future, on_result: Callable[[An
             return
         if not future.done():
             widget.after(FUTURE_POLL_MILLISECONDS, check)
+            return
+        if future.cancelled():  # the bot stopped while the request ran
+            on_error(BotStoppedError("Le bot s'est arrêté pendant la demande."))
             return
         error = future.exception()
         if error is not None:

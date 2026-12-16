@@ -39,6 +39,8 @@ def set_token(token: str) -> None:
     try:
         if token:
             keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, token)
+            if keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME) != token:
+                raise TokenStoreError("Le trousseau du système n'a pas gardé le token.")
         else:
             with contextlib.suppress(PasswordDeleteError):  # nothing stored: already in the wanted state
                 keyring.delete_password(KEYRING_SERVICE, KEYRING_USERNAME)

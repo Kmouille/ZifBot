@@ -108,3 +108,10 @@ def test_file_is_private(store):
 def test_password_problem(password, confirmation, problem):
     result = password_problem(password, confirmation)
     assert (result is None) if problem is None else (problem in result)
+
+
+def test_clock_set_back_does_not_lock_for_days(store, clock):
+    for _ in range(auth.FREE_ATTEMPTS):
+        store.verify("faux")
+    clock.now -= 5 * 86400  # someone sets the clock back five days
+    assert store.verify("motdepasse1").locked_for_seconds <= auth.MAXIMUM_LOCKOUT_SECONDS

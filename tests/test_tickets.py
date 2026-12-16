@@ -10,9 +10,11 @@ from zifbot.bot.cogs import tickets
 from zifbot.storage import GuildSettings, Storage
 
 
-def fake_member(member_id: int, name: str = "alice", manage_channels: bool = False, role_ids=()):
+def fake_member(member_id: int, name: str = "alice", manage_channels: bool = False, role_ids=(), admin: bool = False):
     member = MagicMock(spec=discord.Member)
     member.id = member_id
+    member.bot = False
+    member.guild_permissions = MagicMock(administrator=admin)
     member.name = name
     member.mention = f"<@{member_id}>"
     member.__str__.return_value = name  # type: ignore[attr-defined]
@@ -21,15 +23,26 @@ def fake_member(member_id: int, name: str = "alice", manage_channels: bool = Fal
     return member
 
 
-def fake_channel(topic: str | None = None, name: str = "ticket", channel_id: int = 100, guild=None):
+def fake_channel(topic: str | None = None, name: str = "ticket", channel_id: int = 100, guild=None, overwrites=None):
+    """overwrites: {target: view_channel} for overwrites_for; @everyone is hidden by default, as in a ticket."""
+    guild = guild or fake_guild()
+    overwrites = {guild.default_role: False, **(overwrites or {})}
     channel = MagicMock(spec=discord.TextChannel)
+    channel.overwrites_for = lambda target: MagicMock(view_channel=overwrites.get(target))
     channel.id = channel_id
     channel.topic = topic
     channel.name = name
     channel.mention = f"#{name}"
     channel.guild = guild
     channel.last_message_id = None
-    channel.send = AsyncMock()
+    sent_ids = iter(range(9000, 9999))
+
+    async def send(*args, **kwargs):
+        message = MagicMock(id=next(sent_ids), created_at=datetime.now(UTC))
+        channel.last_message_id = message.id  # what Discord does once the message is posted
+        return message
+
+    channel.send = AsyncMock(side_effect=send)
     channel.delete = AsyncMock()
     channel.permissions_for = lambda member: MagicMock(manage_channels=member.manage_channels_for_tests)
 
@@ -47,7 +60,8 @@ def fake_guild(guild_id: int = 1):
     guild.name = "Serveur"
     guild.text_channels = []
     guild.default_role = MagicMock()
-    guild.me = MagicMock()
+    guild.me = MagicMock(id=1)
+    guild.unavailable = False
     guild.get_role = lambda role_id: MagicMock(id=role_id, mention=f"<@&{role_id}>")
     guild.get_channel = lambda channel_id: next(
         (channel for channel in guild.text_channels if channel.id == channel_id), None
@@ -98,11 +112,34 @@ def test_owner_round_trip():
 
 def test_find_open_ticket_uses_the_owner_id_not_the_name():
     guild = fake_guild()
-    impostor = fake_channel("rien", name="ticket-alice")
-    real = fake_channel(tickets.owner_topic(fake_member(42)), name="ticket-autre-nom")
+    impostor = fake_channel("rien", name="ticket-bob", guild=guild)
+    real = fake_channel(tickets.owner_topic(fake_member(42)), name="ticket-autre-nom", guild=guild)
     guild.text_channels = [impostor, real]
-    assert tickets.find_open_ticket(guild, 42) is real
-    assert tickets.find_open_ticket(guild, 7) is None
+    assert tickets.find_open_ticket(guild, fake_member(42)) is real
+    assert tickets.find_open_ticket(guild, fake_member(7, name="carol")) is None
+
+
+def test_ticket_from_version_0_1_is_found_by_its_name():
+    guild = fake_guild()
+    legacy = fake_channel(None, name="ticket-alice", guild=guild)
+    guild.text_channels = [legacy]
+    assert tickets.find_open_ticket(guild, fake_member(42, name="Alice")) is legacy
+
+
+def test_owner_of_a_0_1_ticket():
+    owner = fake_member(42, name="renamed")
+    admin = fake_member(1, name="admin", admin=True)
+    stranger = fake_member(7, name="carol")
+    channel = fake_channel(None, name="ticket-old-name", overwrites={owner: True, admin: True})
+    assert tickets.channel_owner_id(channel, owner) == 42  # the only non-admin with access
+    assert tickets.channel_owner_id(channel, admin) == tickets.UNKNOWN_OWNER
+    assert tickets.channel_owner_id(channel, stranger) == tickets.UNKNOWN_OWNER
+
+
+def test_a_public_channel_named_ticket_is_not_a_ticket():
+    channel = fake_channel(None, name="ticket-infos")
+    channel.overwrites_for = lambda target: MagicMock(view_channel=None)
+    assert tickets.channel_owner_id(channel, fake_member(42)) is None
 
 
 def test_channel_name_is_numbered():
@@ -120,7 +157,7 @@ def test_channel_name_is_numbered():
 )
 def test_staff_and_close_rights(member, staff):
     settings = GuildSettings(1, staff_role_id=555)
-    channel = fake_channel()
+    channel = fake_channel(tickets.owner_topic(fake_member(42)))
     assert tickets.is_staff(member, channel, settings) is staff
     assert tickets.can_close_ticket(member, channel, settings, owner_id=42) is staff
     assert tickets.can_close_ticket(fake_member(42), channel, settings, owner_id=42)
@@ -185,8 +222,11 @@ async def test_inactive_ticket_is_warned_then_closed(cog, storage):
     channel.send.assert_awaited_once()
     assert "24 h" in channel.send.await_args.args[0]
 
-    # The warning is the last message; nobody answers for 24 h.
-    channel.last_message_id = snowflake_at(now)
+    # The warning is the last message; nobody answers for 24 h. A pass in between keeps the warning,
+    # even with a local clock behind Discord's.
+    await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), now - 60)
+    ticket = await storage.ticket_by_channel(channel.id)
+    assert ticket is not None and ticket.warned_at is not None
     later = now + tickets.INACTIVITY_WARNING_SECONDS + 1
     await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), later)
     channel.delete.assert_awaited_once()
@@ -196,7 +236,7 @@ async def test_answer_after_warning_keeps_the_ticket(cog, storage):
     channel = await inactive_ticket(cog, storage, idle_days=3)
     now = time.time()
     await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), now)
-    channel.last_message_id = snowflake_at(now + 3600)  # the member answered an hour later
+    channel.last_message_id = snowflake_at(now + 3600)  # the member answered after the warning
     await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), now + 7200)
     ticket = await storage.ticket_by_channel(channel.id)
     assert ticket is not None and ticket.warned_at is None
@@ -213,3 +253,34 @@ async def test_no_auto_close_when_disabled(cog, storage):
     channel = await inactive_ticket(cog, storage, idle_days=30, inactivity_days=0)
     await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), time.time())
     channel.send.assert_not_awaited()
+
+
+async def test_unavailable_server_keeps_its_tickets(cog, storage):
+    channel = await inactive_ticket(cog, storage, idle_days=30)
+    channel.guild.unavailable = True
+    channel.guild.text_channels.clear()  # what Discord sends during an outage
+    await cog._check_ticket_activity(await storage.ticket_by_channel(channel.id), time.time())
+    assert await storage.ticket_by_channel(channel.id) is not None
+
+
+async def test_two_closes_at_once_delete_once(cog, storage):
+    guild = fake_guild()
+    channel = fake_channel(guild=guild)
+    await storage.add_ticket(1, 3, channel.id, 42, "aide")
+    await asyncio.gather(
+        cog.close_ticket(channel, closed_by=fake_member(5), reason="a"),
+        cog.close_ticket(channel, closed_by=None, reason="b"),
+    )
+    channel.delete.assert_awaited_once()
+
+
+async def test_the_bot_cannot_be_removed_from_a_ticket(cog, storage):
+    guild = fake_guild()
+    channel = fake_channel(guild=guild)
+    channel.set_permissions = AsyncMock()
+    await storage.add_ticket(1, 3, channel.id, 42, "aide")
+    staff = fake_member(5, manage_channels=True)
+    bot_member = fake_member(1, name="zifbot")
+    interaction = fake_interaction(guild, staff, channel)
+    await cog.remove_member.callback(cog, interaction, bot_member)
+    channel.set_permissions.assert_not_awaited()

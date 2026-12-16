@@ -19,11 +19,12 @@ REASON_MAX_LENGTH = 200
 TRANSCRIPT_MESSAGE_LIMIT = 5000
 INACTIVITY_CHECK_MINUTES = 30
 INACTIVITY_WARNING_SECONDS = 24 * 3600
-REPLY_AFTER_WARNING_SECONDS = 5  # the warning itself is the last message: activity must come after it
 EMBED_COLOUR = discord.Color.purple()
+MISSING_MANAGE_ROLES = "Le bot a besoin de la permission « Gérer les rôles » sur le serveur pour changer les accès."
 
-# Tickets from version 0.2 have no database row: their owner is only in the channel topic.
+# The owner is also written in the channel topic, readable by people and used when the database has no row.
 OWNER_TOPIC_PATTERN = re.compile(r"owner:(\d+)")
+UNKNOWN_OWNER = 0  # a ticket from version 0.1 whose owner cannot be found: only staff can act on it
 
 
 def owner_topic(member: discord.abc.User) -> str:
@@ -36,8 +37,44 @@ def ticket_owner_id(channel: discord.abc.GuildChannel) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def find_open_ticket(guild: discord.Guild, member_id: int) -> discord.TextChannel | None:
-    return next((channel for channel in guild.text_channels if ticket_owner_id(channel) == member_id), None)
+def legacy_ticket_name(member: discord.abc.User) -> str:
+    """How version 0.1 named a ticket channel (Discord may have rewritten some characters since)."""
+    return f"ticket-{member.name}".lower().replace(" ", "-")
+
+
+def looks_like_legacy_ticket(channel: discord.abc.GuildChannel) -> bool:
+    """Version 0.1 tickets: named ticket-..., hidden from @everyone, no topic."""
+    if not channel.name.startswith("ticket-") or ticket_owner_id(channel) is not None:
+        return False
+    return channel.overwrites_for(channel.guild.default_role).view_channel is False
+
+
+def is_legacy_owner(channel: discord.abc.GuildChannel, member: discord.Member) -> bool:
+    """In 0.1 only the owner, admins and the bot had a member overwrite: a non-admin who can view is the owner."""
+    if channel.name == legacy_ticket_name(member):
+        return True
+    overwrite = channel.overwrites_for(member)
+    return overwrite.view_channel is True and not member.guild_permissions.administrator and not member.bot
+
+
+def find_open_ticket(guild: discord.Guild, member: discord.Member) -> discord.TextChannel | None:
+    """A ticket the member owns, found from the channel itself (topic, or the 0.1 naming)."""
+    for channel in guild.text_channels:
+        if ticket_owner_id(channel) == member.id:
+            return channel
+        if looks_like_legacy_ticket(channel) and channel.name == legacy_ticket_name(member):
+            return channel
+    return None
+
+
+def channel_owner_id(channel: discord.TextChannel, member: discord.Member) -> int | None:
+    """Owner of a ticket without a database row; None when the channel is not a ticket."""
+    owner_id = ticket_owner_id(channel)
+    if owner_id is not None:
+        return owner_id
+    if looks_like_legacy_ticket(channel):
+        return member.id if is_legacy_owner(channel, member) else UNKNOWN_OWNER
+    return None
 
 
 def ticket_channel_name(number: int) -> str:
@@ -149,6 +186,7 @@ class Tickets(commands.Cog):
         self.storage = storage
         self.transcripts_enabled = transcripts_enabled
         self.creation_locks: dict[tuple[int, int], asyncio.Lock] = {}
+        self.closing_channel_ids: set[int] = set()
 
     async def cog_load(self) -> None:
         self.inactivity_check.start()
@@ -238,13 +276,13 @@ class Tickets(commands.Cog):
             await interaction.response.send_message(message, ephemeral=True)
 
     # ── Opening ────────────────────────────────────────────────────────
-    async def _open_ticket_channel(self, guild: discord.Guild, member_id: int) -> discord.TextChannel | None:
-        for ticket in await self.storage.open_tickets_of(guild.id, member_id):
+    async def _open_ticket_channel(self, guild: discord.Guild, member: discord.Member) -> discord.TextChannel | None:
+        for ticket in await self.storage.open_tickets_of(guild.id, member.id):
             channel = guild.get_channel(ticket.channel_id)
             if isinstance(channel, discord.TextChannel):
                 return channel
             await self.storage.close_ticket(ticket.channel_id, None, "Salon supprimé")
-        return find_open_ticket(guild, member_id)
+        return find_open_ticket(guild, member)
 
     async def create_ticket(self, interaction: discord.Interaction, reason: str) -> None:
         guild = interaction.guild
@@ -257,7 +295,7 @@ class Tickets(commands.Cog):
         # One lock per member: a double submit must not create two tickets.
         lock = self.creation_locks.setdefault((guild.id, member.id), asyncio.Lock())
         async with lock:
-            existing = await self._open_ticket_channel(guild, member.id)
+            existing = await self._open_ticket_channel(guild, member)
             if existing is not None:
                 await interaction.followup.send(f"Tu as déjà un ticket ouvert : {existing.mention}", ephemeral=True)
                 return
@@ -292,18 +330,28 @@ class Tickets(commands.Cog):
                     "Le bot n'a pas le droit de créer des salons. Prévenez un administrateur.", ephemeral=True
                 )
                 return
+            except discord.HTTPException as error:
+                logger.warning("Création du ticket n°%d impossible : %s", number, error)
+                await interaction.followup.send(
+                    "Discord a refusé de créer le salon du ticket (catégorie pleine ?). Prévenez un administrateur.",
+                    ephemeral=True,
+                )
+                return
             await self.storage.add_ticket(guild.id, number, channel.id, member.id, reason)
 
         embed = discord.Embed(
             title=f"Ticket n°{number}", description=reason or "Sans raison donnée.", color=EMBED_COLOUR
         )
         embed.add_field(name="Demandé par", value=member.mention)
-        await channel.send(
-            content=staff_role.mention if staff_role else None,
-            embed=embed,
-            view=TicketControlsView(),
-            allowed_mentions=discord.AllowedMentions(roles=True),
-        )
+        try:
+            await channel.send(
+                content=staff_role.mention if staff_role else None,
+                embed=embed,
+                view=TicketControlsView(),
+                allowed_mentions=discord.AllowedMentions(roles=True),
+            )
+        except discord.HTTPException as error:
+            logger.warning("Message d'accueil du ticket n°%d impossible : %s", number, error)
         await interaction.followup.send(f"Ton ticket a été créé : {channel.mention}", ephemeral=True)
         await self._log(guild, settings, f"Ticket n°{number} ouvert par {member.mention} : {reason}")
 
@@ -317,7 +365,7 @@ class Tickets(commands.Cog):
             await self._reply(interaction, "Cette action ne marche que dans un ticket.")
             return None
         ticket = await self.storage.ticket_by_channel(channel.id)
-        owner_id = ticket.owner_id if ticket else ticket_owner_id(channel)
+        owner_id = ticket.owner_id if ticket else channel_owner_id(channel, member)
         if owner_id is None:
             await self._reply(interaction, "Ce salon n'est pas un ticket.")
             return None
@@ -374,9 +422,13 @@ class Tickets(commands.Cog):
         if not is_staff(member, channel, settings):
             await self._reply(interaction, "Seule l'équipe du serveur peut ajouter un membre.")
             return
-        await channel.set_permissions(
-            membre, view_channel=True, send_messages=True, read_message_history=True, attach_files=True
-        )
+        try:
+            await channel.set_permissions(
+                membre, view_channel=True, send_messages=True, read_message_history=True, attach_files=True
+            )
+        except discord.Forbidden:
+            await self._reply(interaction, MISSING_MANAGE_ROLES)
+            return
         await interaction.response.send_message(f"{membre.mention} a été ajouté au ticket.")
 
     @ticket_group.command(name="retirer", description="Retirer l'accès d'un membre à ce ticket")
@@ -391,14 +443,34 @@ class Tickets(commands.Cog):
         if membre.id == owner_id:
             await self._reply(interaction, "L'auteur du ticket ne peut pas être retiré. Fermez le ticket à la place.")
             return
-        await channel.set_permissions(membre, overwrite=None)
+        if membre.id == channel.guild.me.id:
+            await self._reply(interaction, "Le bot doit garder l'accès au ticket pour pouvoir le fermer.")
+            return
+        try:
+            await channel.set_permissions(membre, overwrite=None)
+        except discord.Forbidden:
+            await self._reply(interaction, MISSING_MANAGE_ROLES)
+            return
         await interaction.response.send_message(f"{membre.mention} a été retiré du ticket.")
 
     # ── Closing ────────────────────────────────────────────────────────
     async def close_ticket(self, channel: discord.TextChannel, closed_by: discord.abc.User | None, reason: str) -> None:
+        if channel.id in self.closing_channel_ids:
+            return  # the button, /ticket fermer and auto-close can race: the first one wins
+        self.closing_channel_ids.add(channel.id)
+        try:
+            await self._close_ticket(channel, closed_by, reason)
+        finally:
+            self.closing_channel_ids.discard(channel.id)
+
+    async def _close_ticket(
+        self, channel: discord.TextChannel, closed_by: discord.abc.User | None, reason: str
+    ) -> None:
         ticket = await self.storage.ticket_by_channel(channel.id)
         settings = await self.storage.guild_settings(channel.guild.id)
         owner_id = ticket.owner_id if ticket else ticket_owner_id(channel)
+        if owner_id == UNKNOWN_OWNER:
+            owner_id = None
 
         lines: list[str] = []
         message_count = 0
@@ -465,8 +537,8 @@ class Tickets(commands.Cog):
 
     async def _check_ticket_activity(self, ticket: Ticket, now: float) -> None:
         guild = self.bot.get_guild(ticket.guild_id)
-        if guild is None:
-            return  # the bot left the server, or it is not loaded yet
+        if guild is None or guild.unavailable:
+            return  # the bot left the server, or Discord has an outage: its channel list is empty, not deleted
         settings = await self.storage.guild_settings(guild.id)
         channel = guild.get_channel(ticket.channel_id)
         if not isinstance(channel, discord.TextChannel):
@@ -474,23 +546,24 @@ class Tickets(commands.Cog):
             return
         if settings.inactivity_days <= 0:
             return
+        if ticket.warning_message_id is not None and ticket.warned_at is not None:
+            # Any message after the warning, whatever the clocks say, means someone answered.
+            if channel.last_message_id not in (None, ticket.warning_message_id):
+                await self.storage.mark_warned(channel.id, None, None)
+            elif now - ticket.warned_at >= INACTIVITY_WARNING_SECONDS:
+                await self.close_ticket(channel, closed_by=None, reason="Inactivité")
+            return
         last_activity = (
             discord.utils.snowflake_time(channel.last_message_id).timestamp()
             if channel.last_message_id
             else ticket.created_at
         )
-        if ticket.warned_at is not None:
-            if last_activity > ticket.warned_at + REPLY_AFTER_WARNING_SECONDS:
-                await self.storage.mark_warned(channel.id, None)  # someone answered: keep the ticket
-            elif now - ticket.warned_at >= INACTIVITY_WARNING_SECONDS:
-                await self.close_ticket(channel, closed_by=None, reason="Inactivité")
-            return
         if now - last_activity >= settings.inactivity_days * 86400:
-            await channel.send(
+            warning = await channel.send(
                 f"<@{ticket.owner_id}> Ce ticket n'a pas eu de message depuis {settings.inactivity_days} jour(s). "
                 "Il sera fermé dans 24 h sans nouvelle réponse."
             )
-            await self.storage.mark_warned(channel.id, now)
+            await self.storage.mark_warned(channel.id, warning.created_at.timestamp(), warning.id)
 
 
 async def setup(bot: commands.Bot) -> None:

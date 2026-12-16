@@ -81,6 +81,8 @@ class BotController(BotListener):
 
     # ── BotListener: called on the bot thread ──────────────────────────
     def on_ready(self, guild_count: int) -> None:
+        if self._stop_requested.is_set():
+            return  # a READY that arrived after stop(): the panel must keep showing "stopping"
         self._set_state(BotState.ONLINE)
         self.events.put(GuildCountEvent(guild_count))
 
@@ -126,6 +128,16 @@ class BotController(BotListener):
 
     # ── The bot thread ─────────────────────────────────────────────────
     def _run(self) -> None:
+        final_state, final_detail = BotState.ERROR, "Erreur inattendue du bot."
+        try:
+            final_state, final_detail = self._run_until_stopped()
+        except Exception:
+            logger.exception("Erreur inattendue du bot.")
+        finally:
+            logger.info("Bot arrêté.")
+            self._set_state(final_state, final_detail)
+
+    def _run_until_stopped(self) -> tuple[BotState, str]:
         restarts = 0
         final_state, final_detail = BotState.STOPPED, ""
         while not self._stop_requested.is_set():
@@ -143,6 +155,8 @@ class BotController(BotListener):
                 final_state, final_detail = BotState.ERROR, message
                 break
 
+            if self._stop_requested.is_set():
+                break
             self._set_state(BotState.CONNECTING)
             logger.info("Démarrage du bot…")
             run_started = time.monotonic()
@@ -164,12 +178,9 @@ class BotController(BotListener):
                 final_state, final_detail = BotState.ERROR, "Trop de redémarrages."
                 break
             logger.warning("Redémarrage dans %d s (%d/%d)…", RESTART_DELAY_SECONDS, restarts, MAX_RESTARTS)
-            self._set_state(BotState.CONNECTING, "Redémarrage")
             if self._stop_requested.wait(RESTART_DELAY_SECONDS):
                 break
-
-        logger.info("Bot arrêté.")
-        self._set_state(final_state, final_detail)
+        return final_state, final_detail
 
     def _run_once(self, token: str, settings: Settings) -> _RunOutcome:
         try:
@@ -204,7 +215,12 @@ class BotController(BotListener):
         loop, client = self._loop, self._client
         if loop is None or client is None or not client.is_ready():
             raise BotNotReadyError("Le bot n'est pas connecté.")
-        return asyncio.run_coroutine_threadsafe(make_coroutine(client), loop)
+        coroutine = make_coroutine(client)
+        try:
+            return asyncio.run_coroutine_threadsafe(coroutine, loop)
+        except RuntimeError as error:  # the loop closed between the check and the call
+            coroutine.close()
+            raise BotNotReadyError("Le bot n'est pas connecté.") from error
 
     def list_guilds(self) -> concurrent.futures.Future[list[GuildInfo]]:
         async def icon_png(guild: discord.Guild) -> bytes | None:

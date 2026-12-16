@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from zifbot import migrate, settings, token_store
+from zifbot import migrate, paths, settings, token_store
 
 
 @pytest.fixture
@@ -61,3 +61,21 @@ def test_keyring_failure_keeps_the_old_file(legacy_root, monkeypatch):
 
 def test_nothing_to_migrate(legacy_root):
     assert migrate.migrate_legacy_files(legacy_root) == []
+
+
+def test_password_from_old_folder_is_copied(tmp_path, monkeypatch):
+    monkeypatch.delenv("ZIFBOT_HOME")
+    monkeypatch.setattr(paths, "_override", lambda subfolder: tmp_path / "new" / subfolder)
+    old_folder = tmp_path / "old"
+    old_folder.mkdir()
+    (old_folder / "auth.json").write_text('{"hash": "x"}', encoding="utf-8")
+    assert migrate.migrate_legacy_auth(old_folder)
+    assert (tmp_path / "new" / "config" / "auth.json").read_text(encoding="utf-8") == '{"hash": "x"}'
+    assert migrate.migrate_legacy_auth(old_folder) == []  # never overwrites a password set since
+
+
+def test_isolated_home_ignores_the_old_password_folder(tmp_path):
+    old_folder = tmp_path / "old"
+    old_folder.mkdir()
+    (old_folder / "auth.json").write_text("{}", encoding="utf-8")
+    assert migrate.migrate_legacy_auth(old_folder) == []

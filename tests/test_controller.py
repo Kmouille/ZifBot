@@ -192,3 +192,35 @@ def test_list_and_leave_guilds():
     assert controller.leave_guild(99).result(timeout=2) is False
     assert controller.sync_commands().result(timeout=2) == 1
     controller.shutdown()
+
+
+def test_ready_after_stop_does_not_show_online():
+    controller, events = make_controller()
+    controller._stop_requested.set()
+    controller.on_ready(3)
+    assert controller.state is BotState.STOPPED
+    assert events.empty()
+
+
+def test_unexpected_error_still_ends_in_a_final_state():
+    def broken_token_loader():
+        raise ValueError("odd keyring backend")
+
+    controller, _events = make_controller()
+    controller.token_loader = broken_token_loader
+    controller.start()
+    wait_for(lambda: not controller.is_running())
+    assert controller.state is BotState.ERROR
+
+
+def test_request_cancelled_by_a_stop_reaches_the_error_path():
+    controller, _events = make_controller()
+    controller.start()
+    wait_for(lambda: controller.state is BotState.ONLINE)
+
+    async def never_ends(client):
+        await asyncio.Event().wait()
+
+    future = controller._submit(never_ends)
+    controller.shutdown()
+    assert future.cancelled()

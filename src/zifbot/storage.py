@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     status TEXT NOT NULL DEFAULT 'open',
     created_at REAL NOT NULL,
     warned_at REAL,
+    warning_message_id INTEGER,
     closed_at REAL,
     closed_by INTEGER,
     close_reason TEXT
@@ -60,6 +61,7 @@ class Ticket:
     status: str
     created_at: float
     warned_at: float | None
+    warning_message_id: int | None = None
 
 
 def database_path() -> Path:
@@ -159,8 +161,11 @@ class Storage:
         await self.connection.execute("UPDATE tickets SET claimed_by = ? WHERE channel_id = ?", (member_id, channel_id))
         await self.connection.commit()
 
-    async def mark_warned(self, channel_id: int, warned_at: float | None) -> None:
-        await self.connection.execute("UPDATE tickets SET warned_at = ? WHERE channel_id = ?", (warned_at, channel_id))
+    async def mark_warned(self, channel_id: int, warned_at: float | None, warning_message_id: int | None) -> None:
+        await self.connection.execute(
+            "UPDATE tickets SET warned_at = ?, warning_message_id = ? WHERE channel_id = ?",
+            (warned_at, warning_message_id, channel_id),
+        )
         await self.connection.commit()
 
     async def close_ticket(self, channel_id: int, closed_by: int | None, reason: str) -> None:
@@ -183,4 +188,5 @@ def _ticket(row) -> Ticket:
         status=row["status"],
         created_at=row["created_at"],
         warned_at=row["warned_at"],
+        warning_message_id=row["warning_message_id"],
     )

@@ -33,9 +33,9 @@ async def test_ticket_life_cycle(storage):
     ticket = await storage.ticket_by_channel(100)
     assert ticket is not None and (ticket.number, ticket.owner_id, ticket.reason) == (7, 42, "aide")
     await storage.claim(100, 5)
-    await storage.mark_warned(100, 123.0)
+    await storage.mark_warned(100, 123.0, 555)
     ticket = await storage.ticket_by_channel(100)
-    assert ticket is not None and (ticket.claimed_by, ticket.warned_at) == (5, 123.0)
+    assert ticket is not None and (ticket.claimed_by, ticket.warned_at, ticket.warning_message_id) == (5, 123.0, 555)
     assert [found.channel_id for found in await storage.open_tickets_of(1, 42)] == [100]
     await storage.close_ticket(100, closed_by=5, reason="résolu")
     assert await storage.ticket_by_channel(100) is None

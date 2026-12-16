@@ -69,7 +69,9 @@ class PasswordStore:
         now = self.clock()
         locked_until = float(data.get("locked_until", 0))
         if now < locked_until:
-            return VerifyResult(unlocked=False, locked_for_seconds=int(locked_until - now) + 1)
+            # min(): a clock set back must not turn a 30 s lockout into days
+            remaining = min(int(locked_until - now) + 1, MAXIMUM_LOCKOUT_SECONDS)
+            return VerifyResult(unlocked=False, locked_for_seconds=remaining)
 
         salt = bytes.fromhex(data["salt"])
         expected = bytes.fromhex(data["hash"])

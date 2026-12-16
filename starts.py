@@ -164,5 +164,10 @@ class Window(CTk):
         self.destroy()
 
 
-window = Window()
-window.mainloop()
+def main():
+    window = Window()
+    window.mainloop()
+
+
+if __name__ == "__main__":
+    main()

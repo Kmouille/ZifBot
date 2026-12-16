@@ -120,9 +120,7 @@ class GererTicket(commands.Cog):
         guild = interaction.guild
         member = interaction.user
         if guild is None or not isinstance(member, discord.Member):
-            await interaction.response.send_message(
-                "Cette commande doit être utilisée sur un serveur.", ephemeral=True
-            )
+            await interaction.response.send_message("Cette commande doit être utilisée sur un serveur.", ephemeral=True)
             return
 
         await interaction.response.defer(ephemeral=True)

@@ -1,130 +1,120 @@
+import dataclasses
+
 import customtkinter as ctk
 
 from zifbot import token_store
-from zifbot.panel import theme as t
-from zifbot.settings import Settings, load_settings, save_settings, settings_path
+from zifbot.panel import strings
+from zifbot.panel import tokens as tk
+from zifbot.panel import widgets as w
+from zifbot.settings import load_settings, save_settings
 
 
-class ConfigFrame(t.BasePage):
-    def __init__(self, master, **kwargs):
-        super().__init__(master, "Configuration", "Réglages du bot. Ils s'appliquent au prochain démarrage.", **kwargs)
-        self.settings = load_settings()
+class ConfigPage(w.BasePage):
+    def __init__(self, master, log, **kwargs):
+        super().__init__(master, strings.NAV_CONFIG, strings.CONFIG_SUBTITLE, **kwargs)
+        self.log = log
 
-        form = t.card(self)
-        form.pack(fill="x", padx=32, pady=(16, 12))
+        form = w.card(self)
+        form.pack(fill="x", padx=tk.SPACE_8, pady=(tk.SPACE_4, tk.SPACE_3))
+        fields = ctk.CTkFrame(form, fg_color="transparent")
+        fields.pack(fill="x", padx=tk.SPACE_6, pady=(tk.SPACE_1, tk.SPACE_6))
 
-        self.token_entry = self._field(form, "Token du bot", show="•")
-        self.token_status = ctk.CTkLabel(form, text="", font=t.font(12), text_color=t.MUTED, anchor="w")
-        self.token_status.pack(anchor="w", padx=24, pady=(4, 0))
-        self.activity_entry = self._field(form, "Statut affiché", placeholder="Ex. : joue à Valorant")
+        self.token_entry = w.labelled_entry(fields, strings.TOKEN_LABEL, show="•")
+        token_row = ctk.CTkFrame(fields, fg_color="transparent")
+        token_row.pack(fill="x", pady=(tk.SPACE_1, 0))
+        self.token_status = w.label(token_row, "", tk.SIZE_SMALL, tk.MUTED, anchor="w", justify="left")
+        self.token_status.pack(side="left", fill="x", expand=True)
+        self.show_token = w.switch(token_row, strings.SHOW_TOKEN, command=self._toggle_token_visibility)
+        self.show_token.pack(side="right")
 
-        self.auto_start = self._switch(form, "Démarrer le bot au déverrouillage du panneau", pady=(18, 6))
-        self.auto_restart = self._switch(form, "Redémarrer automatiquement après une erreur", pady=(6, 6))
-        self.verbose_logs = self._switch(form, "Afficher les logs détaillés dans le terminal", pady=(6, 22))
+        self.activity_entry = w.labelled_entry(fields, strings.ACTIVITY_LABEL, placeholder=strings.ACTIVITY_PLACEHOLDER)
+
+        self.auto_start = w.switch(fields, strings.AUTO_START)
+        self.auto_start.pack(anchor="w", pady=(tk.SPACE_6, tk.SPACE_2))
+        self.auto_restart = w.switch(fields, strings.AUTO_RESTART)
+        self.auto_restart.pack(anchor="w", pady=tk.SPACE_2)
+        self.verbose_logs = w.switch(fields, strings.VERBOSE_LOGS)
+        self.verbose_logs.pack(anchor="w", pady=tk.SPACE_2)
 
         buttons = ctk.CTkFrame(self, fg_color="transparent")
-        buttons.pack(fill="x", padx=32)
-        t.primary_button(buttons, "Enregistrer la configuration", self.save, width=220).pack(side="left", padx=(0, 10))
-        t.secondary_button(buttons, "Annuler les modifications", self.fill_form, width=200).pack(
-            side="left", padx=(0, 10)
-        )
-        t.secondary_button(buttons, "Effacer le token", self.clear_token, width=140).pack(side="left")
+        buttons.pack(fill="x", padx=tk.SPACE_8)
+        w.primary_button(buttons, strings.SAVE_CONFIG, self.save).pack(side="left", padx=(0, tk.SPACE_2))
+        w.secondary_button(buttons, strings.REVERT_CONFIG, self.fill_form).pack(side="left", padx=(0, tk.SPACE_2))
+        w.secondary_button(buttons, strings.CLEAR_TOKEN, self.clear_token).pack(side="left")
 
-        self.feedback = ctk.CTkLabel(self, text="", font=t.font(13), text_color=t.OK, anchor="w", wraplength=560)
-        self.feedback.pack(anchor="w", padx=32, pady=12)
+        self.feedback = w.label(self, "", tk.SIZE_SMALL, tk.SUCCESS_TEXT, anchor="w", justify="left", wraplength=560)
+        self.feedback.pack(anchor="w", padx=tk.SPACE_8, pady=tk.SPACE_3)
 
         self.fill_form()
 
-    def _field(self, parent, label, show=None, placeholder=""):
-        ctk.CTkLabel(parent, text=label, font=t.font(13), text_color=t.MUTED).pack(anchor="w", padx=24, pady=(18, 4))
-        entry = ctk.CTkEntry(
-            parent, height=38, font=t.font(14), fg_color=t.BG, border_color=t.INPUT_BORDER,
-            placeholder_text=placeholder, show=show,
-        )
-        entry.pack(anchor="w", padx=24, fill="x")
-        return entry
+    def _toggle_token_visibility(self) -> None:
+        self.token_entry.configure(show="" if self.show_token.get() else "•")
 
-    def _switch(self, parent, text, pady):
-        switch = ctk.CTkSwitch(parent, text=text, font=t.font(14), progress_color=t.ACCENT)
-        switch.pack(anchor="w", padx=24, pady=pady)
-        return switch
-
-    def _refresh_token_status(self):
+    def _refresh_token_status(self) -> None:
         if token_store.token_from_environment():
-            text = "Token fourni par la variable DISCORD_TOKEN : il est prioritaire."
+            text = strings.TOKEN_FROM_ENVIRONMENT
         else:
             try:
-                stored = token_store.stored_token()
+                text = strings.TOKEN_STORED if token_store.stored_token() else strings.TOKEN_MISSING
             except token_store.TokenStoreError as error:
                 text = str(error)
-            else:
-                text = (
-                    "Un token est enregistré dans le trousseau du système. Laissez vide pour le garder."
-                    if stored
-                    else "Aucun token enregistré."
-                )
         self.token_status.configure(text=text)
 
-    def fill_form(self):
-        self.settings = load_settings()
-        self.token_entry.delete(0, "end")  # the stored token is never shown again
+    def fill_form(self) -> None:
+        settings = load_settings()
+        self.token_entry.delete(0, "end")  # a stored token is never shown again
         self.activity_entry.delete(0, "end")
-        self.activity_entry.insert(0, self.settings.activity)
+        self.activity_entry.insert(0, settings.activity)
         for switch, value in (
-            (self.auto_start, self.settings.auto_start),
-            (self.auto_restart, self.settings.auto_restart),
-            (self.verbose_logs, self.settings.verbose_logs),
+            (self.auto_start, settings.auto_start),
+            (self.auto_restart, settings.auto_restart),
+            (self.verbose_logs, settings.verbose_logs),
         ):
             (switch.select if value else switch.deselect)()
         self._refresh_token_status()
         self.feedback.configure(text="")
 
-    def _show_error(self, text):
-        self.feedback.configure(text=text, text_color=t.DANGER_TEXT)
+    def _show_error(self, text: str) -> None:
+        self.feedback.configure(text=text, text_color=tk.DANGER_TEXT)
 
-    def save(self):
+    def _show_success(self, text: str) -> None:
+        self.feedback.configure(text=text, text_color=tk.SUCCESS_TEXT)
+
+    def save(self) -> None:
         new_token = self.token_entry.get().strip()
         if new_token and not token_store.looks_like_token(new_token):
-            self._show_error(
-                "Ce texte ne ressemble pas à un token de bot Discord (trois parties séparées par des points)."
-            )
+            self._show_error(strings.TOKEN_FORMAT_WRONG)
             return
-        self.settings = Settings(
+        settings = dataclasses.replace(
+            load_settings(),  # keeps the panel preferences, which this page does not show
             activity=self.activity_entry.get().strip(),
             auto_start=bool(self.auto_start.get()),
             auto_restart=bool(self.auto_restart.get()),
             verbose_logs=bool(self.verbose_logs.get()),
         )
         try:
-            save_settings(self.settings)
+            save_settings(settings)
             if new_token:
                 token_store.set_token(new_token)
         except OSError as error:
-            self._show_error(f"Enregistrement impossible dans {settings_path()} : {error}")
+            self._show_error(strings.SAVE_FAILED.format(error=error))
             return
         except token_store.TokenStoreError as error:
-            self._show_error(f"Réglages enregistrés, mais pas le token : {error}")
+            self._show_error(strings.TOKEN_NOT_SAVED.format(error=error))
             return
         self.token_entry.delete(0, "end")
         self._refresh_token_status()
-        self.feedback.configure(text="Configuration enregistrée.", text_color=t.OK)
-        self.app.log("Configuration enregistrée.")
+        self._show_success(strings.CONFIG_SAVED)
+        self.log(strings.CONFIG_SAVED)
 
-    def clear_token(self):
-        t.confirm(
-            self,
-            "Effacer le token ?",
-            "Le token sera supprimé du trousseau du système. Pour redémarrer le bot, il faudra le coller à nouveau "
-            "depuis le portail développeur Discord.",
-            "Effacer le token",
-            self._clear_token_confirmed,
-        )
+    def clear_token(self) -> None:
+        w.confirm(self, strings.CLEAR_TOKEN_TITLE, strings.CLEAR_TOKEN_MESSAGE, strings.CLEAR_TOKEN, self._clear_token)
 
-    def _clear_token_confirmed(self):
+    def _clear_token(self) -> None:
         try:
             token_store.set_token("")
         except token_store.TokenStoreError as error:
             self._show_error(str(error))
             return
         self._refresh_token_status()
-        self.feedback.configure(text="Token effacé du trousseau.", text_color=t.OK)
+        self._show_success(strings.TOKEN_CLEARED)

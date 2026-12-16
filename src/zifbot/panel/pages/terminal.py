@@ -1,92 +1,154 @@
+import logging
 import time
+
 import customtkinter as ctk
-import zifbot.panel.theme as t
 
-HELP_LINES = [
-    ("help", "affiche cette aide"),
-    ("status", "indique l'état du bot"),
-    ("start", "démarre le bot"),
-    ("stop", "arrête le bot"),
-    ("clear", "vide le terminal"),
-]
+from zifbot.bot.controller import BotController, BotNotReadyError
+from zifbot.events import BotState
+from zifbot.panel import strings
+from zifbot.panel import tokens as tk
+from zifbot.panel import widgets as w
+
+MAX_LINES = 2000
+
+TAG_COLOURS = {
+    "time": tk.MUTED,
+    "info": tk.TEXT,
+    "success": tk.SUCCESS_TEXT,
+    "warning": tk.WARNING_TEXT,
+    "error": tk.DANGER_TEXT,
+    "input": tk.INPUT_ECHO,
+}
 
 
-class CommandsFrame(t.BasePage):
-    def __init__(self, master, **kwargs):
-        super().__init__(master, "Commandes", "Terminal et aide sur les commandes disponibles.", **kwargs)
-        self.window = master
+def level_tag(level: int) -> str:
+    if level >= logging.ERROR:
+        return "error"
+    if level >= logging.WARNING:
+        return "warning"
+    return "info"
 
-        t.secondary_button(self.header, "Aide", self.show_help, width=90).place(relx=1.0, rely=0.5, anchor="e")
 
-        self.terminal = ctk.CTkTextbox(
-            self, state="disabled", fg_color="#0a0a11", text_color=t.TEXT, font=t.mono(13),
-            corner_radius=12, border_width=1, border_color=t.BORDER, wrap="word",
+class TerminalPage(w.BasePage):
+    def __init__(self, master, controller: BotController, on_toggle_bot, **kwargs):
+        super().__init__(master, strings.NAV_TERMINAL, strings.TERMINAL_SUBTITLE, **kwargs)
+        self.controller = controller
+        self.on_toggle_bot = on_toggle_bot
+
+        w.secondary_button(self.header_actions, strings.SHOW_HELP, self.show_help).pack()
+
+        self.output = ctk.CTkTextbox(
+            self,
+            state="disabled",
+            fg_color=tk.TERMINAL,
+            text_color=tk.TEXT,  # type: ignore[arg-type]
+            font=tk.mono(tk.SIZE_SMALL),
+            corner_radius=tk.RADIUS_LARGE,
+            border_width=1,
+            border_color=tk.BORDER,
+            wrap="word",
         )
-        self.terminal.pack(fill="both", expand=True, padx=32, pady=(16, 10))
-
-        # Couleurs des niveaux de log (via le widget tk sous-jacent)
-        tk_text = self.terminal._textbox
-        tk_text.tag_config("time", foreground=t.MUTED)
-        tk_text.tag_config("info", foreground=t.TEXT)
-        tk_text.tag_config("ok", foreground=t.OK)
-        tk_text.tag_config("error", foreground=t.DANGER)
-        tk_text.tag_config("input", foreground="#8f9bff")
+        self.output.pack(fill="both", expand=True, padx=tk.SPACE_8, pady=(tk.SPACE_4, tk.SPACE_3))
+        self.appearance_mode = ""
 
         row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=32, pady=(0, 24))
+        row.pack(fill="x", padx=tk.SPACE_8, pady=(0, tk.SPACE_6))
+        w.label(row, strings.COMMAND_LABEL, tk.SIZE_SMALL, tk.MUTED).pack(side="left", padx=(0, tk.SPACE_2))
         self.entry = ctk.CTkEntry(
-            row, height=40, font=t.mono(13), fg_color=t.CARD, border_color=t.BORDER,
-            placeholder_text="Tapez une commande (help pour la liste)",
+            row,
+            height=tk.CONTROL_HEIGHT,
+            font=tk.mono(tk.SIZE_BODY),
+            fg_color=tk.CARD,
+            text_color=tk.TEXT,
+            border_color=tk.INPUT_BORDER,
+            placeholder_text=strings.COMMAND_PLACEHOLDER,
         )
-        self.entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        self.entry.bind("<Return>", lambda _e: self.submit())
-        t.primary_button(row, "Envoyer", self.submit, width=100, height=40).pack(side="left")
+        self.entry.pack(side="left", fill="x", expand=True, padx=(0, tk.SPACE_2))
+        self.entry.bind("<Return>", lambda _event: self.submit())
+        w.primary_button(row, strings.RUN_COMMAND, self.submit).pack(side="left")
 
-        self.log_terminal("Terminal prêt. Tapez « help » pour voir les commandes.")
+        self.write(strings.TERMINAL_READY)
 
-    # ── Terminal ───────────────────────────────────────────────────────
-    def log_terminal(self, text, level="info"):
-        self.terminal.configure(state="normal")
-        stamp = time.strftime("%H:%M:%S")
-        self.terminal._textbox.insert("end", f"{stamp}  ", "time")
-        self.terminal._textbox.insert("end", text + "\n", level)
-        self.terminal.configure(state="disabled")
-        self.terminal.see("end")
+    def on_shown(self) -> None:
+        self.entry.focus()
 
-    def clear(self):
-        self.terminal.configure(state="normal")
-        self.terminal.delete("1.0", "end")
-        self.terminal.configure(state="disabled")
+    def _apply_tag_colours(self) -> None:
+        """tkinter tags take one colour, not a light/dark pair: re-pick them when the theme changes."""
+        mode = ctk.get_appearance_mode()
+        if mode == self.appearance_mode:
+            return
+        self.appearance_mode = mode
+        text_widget = self.output._textbox  # private attribute: customtkinter has no tag API
+        for tag, colour in TAG_COLOURS.items():
+            text_widget.tag_config(tag, foreground=tk.resolve(colour))
 
-    def show_help(self):
-        self.log_terminal("Commandes disponibles :")
-        for name, desc in HELP_LINES:
-            self.log_terminal(f"  {name:<8} {desc}")
+    def write(self, text: str, tag: str = "info", created: float | None = None) -> None:
+        self._apply_tag_colours()
+        text_widget = self.output._textbox  # private attribute
+        self.output.configure(state="normal")
+        stamp = time.strftime("%H:%M:%S", time.localtime(created or time.time()))
+        text_widget.insert("end", f"{stamp}  ", "time")
+        text_widget.insert("end", strings.LEVEL_PREFIX.get(tag, "") + text + "\n", tag)
+        line_count = int(text_widget.index("end-1c").split(".")[0])
+        if line_count > MAX_LINES:
+            text_widget.delete("1.0", f"{line_count - MAX_LINES}.0")
+        self.output.configure(state="disabled")
+        self.output.see("end")
 
-    # ── Saisie ─────────────────────────────────────────────────────────
-    def submit(self):
-        cmd = self.entry.get().strip().lower()
-        if not cmd:
+    def write_log(self, level: int, message: str, created: float) -> None:
+        self.write(message, level_tag(level), created)
+
+    def clear(self) -> None:
+        self.output.configure(state="normal")
+        self.output.delete("1.0", "end")
+        self.output.configure(state="disabled")
+
+    def show_help(self) -> None:
+        self.write(strings.HELP_TITLE)
+        for name, description in strings.HELP_LINES:
+            self.write(f"  {name:<8} {description}")
+
+    def submit(self) -> None:
+        command = self.entry.get().strip().lower()
+        if not command:
             return
         self.entry.delete(0, "end")
-        self.log_terminal(f"> {cmd}", "input")
-        self.window.command_count += 1
+        self.write(f"> {command}", "input")
+        running = self.controller.is_running()
 
-        if cmd == "help":
+        if command == "help":
             self.show_help()
-        elif cmd == "clear":
+        elif command == "clear":
             self.clear()
-        elif cmd == "status":
-            self.log_terminal("Bot en ligne." if self.window.bot_running else "Bot hors ligne.")
-        elif cmd == "start":
-            if self.window.bot_running:
-                self.log_terminal("Le bot est déjà démarré.", "error")
+        elif command == "status":
+            self.write(strings.STATE_TITLE[self.controller.state])
+        elif command == "start":
+            if running:
+                self.write(strings.ALREADY_RUNNING, "warning")
             else:
-                self.window.toggle_bot()
-        elif cmd == "stop":
-            if not self.window.bot_running:
-                self.log_terminal("Le bot est déjà arrêté.", "error")
+                self.on_toggle_bot()
+        elif command == "stop":
+            if not running:
+                self.write(strings.ALREADY_STOPPED, "warning")
             else:
-                self.window.toggle_bot()
+                self.on_toggle_bot()
+        elif command == "sync":
+            self._sync()
         else:
-            self.log_terminal(f"Commande inconnue : « {cmd} ». Tapez « help ».", "error")
+            self.write(strings.UNKNOWN_COMMAND.format(command=command), "error")
+
+    def _sync(self) -> None:
+        if self.controller.state is not BotState.ONLINE:
+            self.write(strings.BOT_NOT_READY, "error")
+            return
+        try:
+            future = self.controller.sync_commands()
+        except BotNotReadyError:
+            self.write(strings.BOT_NOT_READY, "error")
+            return
+        w.when_done(
+            self,
+            future,
+            lambda count: self.write(strings.SYNC_DONE.format(count=count), "success"),
+            lambda error: self.write(strings.SYNC_FAILED.format(error=error), "error"),
+        )

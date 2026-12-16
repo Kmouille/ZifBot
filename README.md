@@ -13,8 +13,33 @@ uv sync
 ## Lancer le panneau
 
 ```sh
-uv run python starts.py
+uv run zifbot
 ```
+
+Au premier lancement, le panneau demande de créer un mot de passe. Collez ensuite le token du bot dans
+Configuration : il est rangé dans le trousseau du système (Gestionnaire d'identification Windows, Trousseau macOS,
+Secret Service sous Linux), jamais dans un fichier.
+
+## Lancer le bot seul, sur un serveur
+
+```sh
+DISCORD_TOKEN=... uv run zifbot-bot
+```
+
+Le token peut aussi venir d'un fichier `.env` dans le dossier courant (`DISCORD_TOKEN=...`). La variable
+d'environnement est prioritaire sur le trousseau.
+
+## Où sont les fichiers
+
+| Fichier | Linux | Windows |
+| --- | --- | --- |
+| Réglages (`settings.json`), mot de passe (`auth.json`) | `~/.config/ZifBot` | `%APPDATA%\ZifBot` |
+| Journal (`zifbot.log`, 3 fichiers de 1 Mo) | `~/.local/state/ZifBot/log` | `%APPDATA%\ZifBot\Logs` |
+
+`ZIFBOT_HOME=<dossier>` regroupe tout dans un seul dossier (tests, installation portable).
+
+Un ancien `scripts/Affichage/config.json` ou `scripts/bot/.env` est migré au premier lancement : le token part
+dans le trousseau et l'ancien `config.json` est supprimé.
 
 ## Développement
 

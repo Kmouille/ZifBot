@@ -1,189 +1,167 @@
-import queue, threading, time
+"""The panel window: pages, lock, and the link to the bot controller."""
 
-from customtkinter import CTk, set_appearance_mode
+import logging
+import queue
+from importlib import resources
 
-from zifbot.panel.menu import MenuFrame
-from zifbot.panel.pages.terminal import CommandsFrame
-from zifbot.panel.pages.config import ConfigFrame
-from zifbot.panel.pages.home import HomeFrame
-from zifbot.panel.pages.servers import ServeurFrame
+import customtkinter as ctk
+from PIL import Image, ImageTk
+
+from zifbot import logging_setup, migrate
+from zifbot.bot.controller import BotController
+from zifbot.events import BotState, CommandUsedEvent, GuildCountEvent, LogEvent, StateEvent
+from zifbot.panel import strings
+from zifbot.panel import tokens as tk
+from zifbot.panel import widgets as w
+from zifbot.panel.app_settings import AppSettingsDialog, apply_panel_settings
 from zifbot.panel.lock import LockScreen
+from zifbot.panel.menu import Sidebar
+from zifbot.panel.pages.config import ConfigPage
+from zifbot.panel.pages.home import HomePage
+from zifbot.panel.pages.servers import ServersPage
+from zifbot.panel.pages.terminal import TerminalPage
 from zifbot.settings import load_settings
-from zifbot import migrate, token_store
 
-import zifbot.bot.runner as bot
+logger = logging.getLogger("zifbot.panel")
 
-MAX_RESTARTS = 3
+EVENT_POLL_MILLISECONDS = 100
+MINIMUM_WIDTH, MINIMUM_HEIGHT = 900, 600
 
-class Window(CTk):
-    def __init__(self):
-        super().__init__()
-        set_appearance_mode("dark")
 
-        icon = "logo_plus_petit.ico"
-        self.title("ZifBot config pannel")
-        self.geometry("900x600")
-        self.config(
-            bg="#09090d",
-            width=900,
-            height=600,
-        )
-        self.resizable(width=False, height=False)
+class PanelApp(ctk.CTk):
+    def __init__(self, controller: BotController | None = None, events: queue.Queue | None = None):
+        super().__init__(fg_color=tk.SURFACE)
+        self.events: queue.Queue = events or queue.Queue()
+        logging_setup.setup_logging(panel_events=self.events)
+        self.controller = controller or BotController(self.events)
+        apply_panel_settings(self, load_settings())
+
+        self.title(strings.APP_TITLE)
+        self.geometry(f"{MINIMUM_WIDTH}x{MINIMUM_HEIGHT}")
+        self.minsize(MINIMUM_WIDTH, MINIMUM_HEIGHT)
         self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=0)
         self.grid_columnconfigure(1, weight=1)
-        try:
-            self.iconbitmap(str(icon))
-        except Exception:
-            pass
+        self._set_icon()
 
-
-        self.bot_running = False
-        self.started_at = None
-        self.command_count = 0
-        self.command_discord = 0
-        self.stop_requested = False
-
-
-
-        self.bot_logs = queue.Queue()
         self.unlocked_once = False
         self.current_page = "home"
+        self.command_count = 0
+        self.app_settings_dialog: AppSettingsDialog | None = None
 
-        self.frames = {
-            "home": HomeFrame(self),
-            "config": ConfigFrame(self),
-            "cmd": CommandsFrame(self),
-            "serveur": ServeurFrame(self),
+        self.sidebar = Sidebar(self, on_navigate=self.show)
+        self.home = HomePage(
+            self,
+            on_toggle_bot=self.toggle_bot,
+            on_navigate=self.show,
+            on_lock=self.lock,
+            on_open_app_settings=self.open_app_settings,
+        )
+        self.home.latency_source = lambda: self.controller.latency_ms
+        self.config_page = ConfigPage(self, log=self.log)
+        self.servers = ServersPage(self, controller=self.controller, log=self.log, on_navigate=self.show)
+        self.terminal = TerminalPage(self, controller=self.controller, on_toggle_bot=self.toggle_bot)
+        self.pages: dict[str, w.BasePage] = {
+            "home": self.home,
+            "config": self.config_page,
+            "servers": self.servers,
+            "terminal": self.terminal,
         }
-        self.menu = MenuFrame(self, self.frames)
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.after(100, self.display_bot_logs)
+        self.after(EVENT_POLL_MILLISECONDS, self._drain_events)
         for message in migrate.migrate_legacy_files():
-            self.log(message)
+            logger.info(message)
         self.lock()
 
-    # ── Verrouillage ───────────────────────────────────────────────────
-    def lock(self):
+    def _set_icon(self) -> None:
+        icon_file = resources.files("zifbot.panel") / "assets" / "logo.png"
+        with resources.as_file(icon_file) as icon_path:
+            self.icon_photo = ImageTk.PhotoImage(Image.open(icon_path))
+        self.iconphoto(True, self.icon_photo)  # type: ignore[arg-type]
+
+    # ── Lock ───────────────────────────────────────────────────────────
+    def lock(self) -> None:
         """Hide every page, so nothing behind the lock screen can be reached with Tab."""
-        self.menu.grid_remove()
-        for frame in self.frames.values():
-            frame.grid_remove()
+        self.sidebar.grid_remove()
+        for page in self.pages.values():
+            page.grid_remove()
         LockScreen(self, on_unlocked=self.on_unlocked).show()
 
-    def on_unlocked(self):
-        self.menu.grid()
-        for frame in self.frames.values():
-            frame.grid()
+    def on_unlocked(self) -> None:
+        self.sidebar.grid()
+        for page in self.pages.values():
+            page.grid()
         self.show(self.current_page)
         if not self.unlocked_once:
             self.unlocked_once = True
             if load_settings().auto_start:
-                self.start_bot()
+                self.controller.start()
 
-    # ── Navigation / journal ───────────────────────────────────────────
-    def show(self, name):
-        self.current_page = name
-        self.menu.changer_main_frame(name)
+    # ── Navigation and log ─────────────────────────────────────────────
+    def show(self, page_name: str) -> None:
+        self.current_page = page_name
+        page = self.pages[page_name]
+        page.tkraise()
+        self.sidebar.set_active(page_name)
+        page.on_shown()
 
-    def log(self, text, level="info"):
-        """À appeler depuis le thread de l'interface uniquement."""
-        self.frames["cmd"].log_terminal(text, level)
+    def log(self, text: str) -> None:
+        logger.info(text)
 
-    def bot_log(self, text):
-        """Message venant du bot : couleur déduite du texte."""
-        low = text.lower()
-        level = "error" if low.startswith("erreur") else "ok" if "connecté" in low else "info"
-        self.log(text, level)
+    def open_app_settings(self) -> None:
+        if self.app_settings_dialog is not None and self.app_settings_dialog.winfo_exists():
+            self.app_settings_dialog.focus_force()
+            return
+        self.app_settings_dialog = AppSettingsDialog(self, on_close=lambda: None)
 
-    def command_discord_count(self, interaction, command):
-        self.command_discord += 1
+    # ── Bot ────────────────────────────────────────────────────────────
+    def toggle_bot(self) -> None:
+        if self.controller.state in (BotState.CONNECTING, BotState.ONLINE):
+            self.controller.stop()
+        elif not self.controller.is_running():
+            self.command_count = 0
+            self.home.set_command_count(0)
+            self.controller.start()
 
-    def display_bot_logs(self):
+    def _drain_events(self) -> None:
         while True:
             try:
-                item = self.bot_logs.get_nowait()
+                event = self.events.get_nowait()
             except queue.Empty:
                 break
             try:
-                item() if callable(item) else self.bot_log(item)
-            except Exception as e:
-                print("Erreur UI :", e)
+                self._handle(event)
+            except Exception:
+                logger.exception("Erreur d'affichage d'un évènement du bot.")
+        self.after(EVENT_POLL_MILLISECONDS, self._drain_events)
 
-        self.after(100, self.display_bot_logs)
+    def _handle(self, event) -> None:
+        if isinstance(event, LogEvent):
+            self.terminal.write_log(event.level, event.message, event.created)
+        elif isinstance(event, StateEvent):
+            self.home.set_state(event.state, event.detail)
+            self.sidebar.set_state(event.state)
+            if event.state is not BotState.ONLINE:
+                self.home.set_guild_count(None)
+            if self.current_page == "servers" or event.state is not BotState.ONLINE:
+                self.servers.on_state(event.state)
+        elif isinstance(event, GuildCountEvent):
+            self.home.set_guild_count(event.count)
+            if self.current_page == "servers":
+                self.servers.refresh()
+        elif isinstance(event, CommandUsedEvent):
+            self.command_count += 1
+            self.home.set_command_count(self.command_count)
 
-        # ── Démarrage / arrêt du bot ───────────────────────────────────────
-    def toggle_bot(self):
-        if self.bot_running:
-            self.stop_requested = True
-            self.log("Arrêt du bot…")
-            bot.stop()
-        else:
-            self.start_bot()
-
-    def start_bot(self):
-        if self.bot_running:
-            return
-        self.stop_requested = False
-        self.set_running(True)
-        threading.Thread(target=self.run_bot, daemon=True).start()
-
-    def run_bot(self):
-        """Exécuté dans un thread : bot.start() bloque jusqu'à l'arrêt du bot."""
-        restarts = 0
-        while True:
-            cfg = load_settings()
-            try:
-                token = token_store.get_token()
-            except token_store.TokenStoreError as error:
-                self.bot_logs.put(f"Erreur : {error}")
-                break
-            try:
-                ok = bot.start(
-                    self.bot_logs.put,
-                    command_callback=self.command_discord_count,
-                    token=token,
-                    activity=cfg.activity or None,
-                    verbose=cfg.verbose_logs,
-                )
-            except Exception as e:
-
-                self.bot_logs.put(f"Erreur : {e}")
-                ok = False
-
-            if ok is not False or self.stop_requested or not cfg.auto_restart:
-                break
-            restarts += 1
-            if restarts > MAX_RESTARTS:
-                self.bot_logs.put("Erreur : trop de redémarrages, abandon.")
-                break
-            self.bot_logs.put(f"Redémarrage dans 5 s ({restarts}/{MAX_RESTARTS})…")
-            for _ in range(5):
-                if self.stop_requested:
-                    break
-                time.sleep(1)
-            if self.stop_requested:
-                break
-
-        self.bot_logs.put(lambda: self.set_running(False))
-
-    def set_running(self, running):
-        self.bot_running = running
-        self.started_at = time.time() if running else None
-        self.frames["home"].refresh(running)
-        self.menu.set_status(running)
-
-    def on_close(self):
-        self.stop_requested = True
-        if self.bot_running:
-            bot.stop()
+    def on_close(self) -> None:
+        self.withdraw()  # disappear at once; the bot gets a few seconds to disconnect cleanly
+        if not self.controller.shutdown():
+            logger.warning("Le bot ne s'est pas arrêté à temps.")
         self.destroy()
 
 
-def main():
-    window = Window()
-    window.mainloop()
+def main() -> None:
+    PanelApp().mainloop()
 
 
 if __name__ == "__main__":

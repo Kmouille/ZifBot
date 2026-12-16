@@ -13,12 +13,30 @@ logger = logging.getLogger(__name__)
 SETTINGS_FILE_NAME = "settings.json"
 
 
+APPEARANCES = ("system", "light", "dark")
+UI_SCALINGS = (80, 90, 100, 110, 125, 150)
+
+
 @dataclass
 class Settings:
+    # Bot
     activity: str = ""
     auto_start: bool = True
     auto_restart: bool = True
     verbose_logs: bool = False
+    # Panel
+    appearance: str = "system"
+    ui_scaling: int = 100
+    always_on_top: bool = False
+
+
+def _valid(settings: "Settings") -> "Settings":
+    defaults = Settings()
+    if settings.appearance not in APPEARANCES:
+        settings.appearance = defaults.appearance
+    if settings.ui_scaling not in UI_SCALINGS:
+        settings.ui_scaling = defaults.ui_scaling
+    return settings
 
 
 def settings_path() -> Path:
@@ -33,7 +51,7 @@ def _from_dict(raw: dict) -> Settings:
         value = raw.get(field.name, getattr(defaults, field.name))
         default_value = getattr(defaults, field.name)
         values[field.name] = value if type(value) is type(default_value) else default_value
-    return Settings(**values)
+    return _valid(Settings(**values))
 
 
 def load_settings() -> Settings:

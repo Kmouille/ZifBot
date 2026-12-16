@@ -1,137 +1,126 @@
-import os
 import time
+from collections.abc import Callable
+from importlib import resources
+
 import customtkinter as ctk
 from PIL import Image
-import zifbot.panel.theme as t
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from zifbot.events import BotState
+from zifbot.panel import strings
+from zifbot.panel import tokens as tk
+from zifbot.panel import widgets as w
+
+STATE_TITLE_COLOUR = {
+    BotState.STOPPED: tk.MUTED,
+    BotState.CONNECTING: tk.WARNING_TEXT,
+    BotState.ONLINE: tk.SUCCESS_TEXT,
+    BotState.STOPPING: tk.WARNING_TEXT,
+    BotState.ERROR: tk.DANGER_TEXT,
+}
 
 
-class HomeFrame(t.BasePage):
-    def __init__(self, master, **kwargs):
-        super().__init__(master, "Accueil", "Vue d'ensemble de votre bot.", **kwargs)
+def format_duration(seconds: int) -> str:
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
-        # Bouton paramètres, en haut à droite (suit le redimensionnement)
-        gear = Image.open(os.path.join(HERE, os.pardir, "assets", "gear.png")).convert("RGBA")
-        self.gear_image = ctk.CTkImage(light_image=gear, dark_image=gear, size=(26, 26))
-        self.button_param = ctk.CTkButton(
-            self, image=self.gear_image, text="", width=44, height=44, corner_radius=10,
-            fg_color=t.CARD, hover_color=t.CARD_HOVER, command=self.open_parametre,
-        )
-        self.button_param.place(relx=1.0, x=-32, y=30, anchor="ne")
 
-        # Carte d'état
-        self.status_card = t.card(self)
-        self.status_card.pack(fill="x", padx=32, pady=(16, 12))
+class HomePage(w.BasePage):
+    def __init__(self, master, on_toggle_bot, on_navigate, on_lock, on_open_app_settings, **kwargs):
+        super().__init__(master, strings.NAV_HOME, strings.HOME_SUBTITLE, **kwargs)
+        self.started_at: float | None = None
+        self.latency_source: Callable[[], int | None] = lambda: None
 
-        left = ctk.CTkFrame(self.status_card, fg_color="transparent")
-        left.pack(side="left", padx=24, pady=22)
-        self.status_title = ctk.CTkLabel(left, text="Hors ligne", font=t.font(22, "bold"), text_color=t.DANGER)
-        self.status_title.pack(anchor="w")
-        self.status_hint = ctk.CTkLabel(
-            left, text="Le bot est arrêté.", font=t.font(13), text_color=t.MUTED
-        )
-        self.status_hint.pack(anchor="w", pady=(2, 0))
+        assets = resources.files("zifbot.panel") / "assets"
+        with (
+            resources.as_file(assets / "gear-light.png") as light_path,
+            resources.as_file(assets / "gear-dark.png") as dark_path,
+        ):
+            self.gear_image = ctk.CTkImage(
+                light_image=Image.open(light_path).convert("RGBA"),
+                dark_image=Image.open(dark_path).convert("RGBA"),
+                size=(18, 18),
+            )
+        w.secondary_button(
+            self.header_actions, strings.OPEN_APP_SETTINGS, on_open_app_settings, image=self.gear_image, compound="left"
+        ).pack()
 
-        self.toggle_button = t.primary_button(
-            self.status_card, "Démarrer le bot", self.toggle_bot, width=170
-        )
-        self.toggle_button.pack(side="right", padx=24)
+        # Bot state and its main action
+        status_card = w.card(self)
+        status_card.pack(fill="x", padx=tk.SPACE_8, pady=(tk.SPACE_4, tk.SPACE_3))
+        left = ctk.CTkFrame(status_card, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True, padx=tk.SPACE_6, pady=tk.SPACE_6)
+        self.state_title = w.label(left, "", tk.SIZE_TITLE, weight="bold", anchor="w")
+        self.state_title.pack(anchor="w")
+        self.state_hint = w.label(left, "", tk.SIZE_SMALL, tk.MUTED, anchor="w", justify="left", wraplength=420)
+        self.state_hint.pack(anchor="w", pady=(2, 0))
+        self.toggle_button = w.primary_button(status_card, strings.START_BOT, on_toggle_bot, width=180)
+        self.toggle_button.pack(side="right", padx=tk.SPACE_6)
 
-        # Statistiques
+        # Figures
         stats = ctk.CTkFrame(self, fg_color="transparent")
-        stats.pack(fill="x", padx=32, pady=6)
-        stats.grid_columnconfigure((0, 1, 2), weight=1, uniform="stats")
+        stats.pack(fill="x", padx=tk.SPACE_8, pady=tk.SPACE_1)
+        stats.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="stats")
+        self.uptime_value = self._stat(stats, 0, strings.STAT_UPTIME)
+        self.latency_value = self._stat(stats, 1, strings.STAT_LATENCY)
+        self.servers_value = self._stat(stats, 2, strings.STAT_SERVERS)
+        self.commands_value = self._stat(stats, 3, strings.STAT_COMMANDS)
 
-        self.uptime_value = self._stat(stats, 0, "Temps de fonctionnement", "—")
-        self.commands_value = self._stat(stats, 1, "Commandes saisies", "0")
-        self.command_discord_value = self._stat(stats,2, "Commandes sur discord", "0")
-
-        # Accès rapides
-        ctk.CTkLabel(
-            self, text="Accès rapides", font=t.font(16, "bold"), text_color=t.TEXT
-        ).pack(anchor="w", padx=32, pady=(20, 8))
+        # Shortcuts
+        w.label(self, strings.QUICK_ACCESS, tk.SIZE_SUBTITLE, weight="bold", anchor="w").pack(
+            anchor="w", padx=tk.SPACE_8, pady=(tk.SPACE_6, tk.SPACE_2)
+        )
         quick = ctk.CTkFrame(self, fg_color="transparent")
-        quick.pack(fill="x", padx=32)
+        quick.pack(fill="x", padx=tk.SPACE_8)
+        w.secondary_button(quick, strings.OPEN_CONFIG, lambda: on_navigate("config")).pack(
+            side="left", padx=(0, tk.SPACE_2)
+        )
+        w.secondary_button(quick, strings.OPEN_TERMINAL, lambda: on_navigate("terminal")).pack(
+            side="left", padx=(0, tk.SPACE_2)
+        )
+        w.secondary_button(quick, strings.LOCK_PANEL, on_lock).pack(side="left")
 
-        t.secondary_button(quick, "Configurer le bot", lambda: master.show("config")).pack(side="left", padx=(0, 10))
-        t.secondary_button(quick, "Ouvrir le terminal", lambda: master.show("cmd")).pack(side="left",padx=(0, 10))
-        t.secondary_button(quick, "Verrouiller le panneau", self.app.lock).pack(side="left")
-
+        self.set_state(BotState.STOPPED, "")
+        self.set_guild_count(None)
+        self.set_command_count(0)
         self._tick()
 
-    def _stat(self, parent, col, label, value):
-        box = t.card(parent)
-        box.grid(row=0, column=col, sticky="nsew", padx=(0, 12) if col < 2 else 0)
-        ctk.CTkLabel(box, text=label, font=t.font(13), text_color=t.MUTED).pack(anchor="w", padx=20, pady=(16, 0))
-        val = ctk.CTkLabel(box, text=value, font=t.font(24, "bold"), text_color=t.TEXT)
-        val.pack(anchor="w", padx=20, pady=(2, 16))
-        return val
+    def _stat(self, parent, column: int, title: str) -> ctk.CTkLabel:
+        box = w.card(parent)
+        box.grid(row=0, column=column, sticky="nsew", padx=(0, tk.SPACE_3) if column < 3 else 0)
+        w.label(box, title, tk.SIZE_SMALL, tk.MUTED, anchor="w", justify="left", wraplength=140).pack(
+            anchor="w", padx=tk.SPACE_4, pady=(tk.SPACE_4, 0)
+        )
+        value = w.label(box, strings.NO_VALUE, tk.SIZE_DISPLAY, weight="bold", anchor="w")
+        value.pack(anchor="w", padx=tk.SPACE_4, pady=(2, tk.SPACE_4))
+        return value
 
-    # ── Actions ────────────────────────────────────────────────────────
-    def toggle_bot(self):
-        self.app.toggle_bot()
-
-    def refresh(self, running):
+    def set_state(self, state: BotState, detail: str) -> None:
+        self.state_title.configure(text=strings.STATE_TITLE[state], text_color=STATE_TITLE_COLOUR[state])
+        self.state_hint.configure(text=detail or strings.STATE_HINT[state])
+        self.started_at = time.monotonic() if state is BotState.ONLINE else None
+        running = state in (BotState.CONNECTING, BotState.ONLINE)
         if running:
-            self.status_title.configure(text="En ligne", text_color=t.OK)
-            self.status_hint.configure(text="Le bot est en cours d'exécution.")
             self.toggle_button.configure(
-                text="Arrêter le bot", fg_color=t.DANGER, hover_color="#ff7a87"
+                text=strings.STOP_BOT, fg_color=tk.DANGER_FILL, hover_color=tk.DANGER_FILL_HOVER, state="normal"
             )
         else:
-            self.status_title.configure(text="Hors ligne", text_color=t.DANGER)
-            self.status_hint.configure(text="Le bot est arrêté.")
             self.toggle_button.configure(
-                text="Démarrer le bot", fg_color=t.ACCENT, hover_color=t.ACCENT_HOVER
+                text=strings.START_BOT,
+                fg_color=tk.ACCENT,
+                hover_color=tk.ACCENT_HOVER,
+                state="disabled" if state is BotState.STOPPING else "normal",
             )
 
-    def _tick(self):
-        if self.app.bot_running and self.app.started_at:
-            s = int(time.time() - self.app.started_at)
-            self.uptime_value.configure(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
+    def set_guild_count(self, count: int | None) -> None:
+        self.servers_value.configure(text=strings.NO_VALUE if count is None else str(count))
+
+    def set_command_count(self, count: int) -> None:
+        self.commands_value.configure(text=str(count))
+
+    def _tick(self) -> None:
+        if self.started_at is not None:
+            self.uptime_value.configure(text=format_duration(int(time.monotonic() - self.started_at)))
         else:
-            self.uptime_value.configure(text="—")
-        self.commands_value.configure(text=str(self.app.command_count))
-        self.command_discord_value.configure(text=str(self.app.command_discord))
+            self.uptime_value.configure(text=strings.NO_VALUE)
+        latency = self.latency_source()
+        self.latency_value.configure(text=strings.NO_VALUE if latency is None else str(latency))
         self.after(1000, self._tick)
-
-    # ── Fenêtre des paramètres ─────────────────────────────────────────
-    def open_parametre(self):
-        if getattr(self, "param_window", None) and self.param_window.winfo_exists():
-            self.param_window.focus()
-            return
-
-        win = ctk.CTkToplevel(self, fg_color=t.BG)
-        self.param_window = win
-        win.title("Paramètres")
-        win.geometry("420x360")
-        win.resizable(False, False)
-        win.transient(self.winfo_toplevel())
-        win.after(100, win.focus)
-
-        ctk.CTkLabel(win, text="Paramètres de l'application", font=t.font(20, "bold"), text_color=t.TEXT).pack(
-            anchor="w", padx=24, pady=(24, 12)
-        )
-
-        panel = ctk.CTkScrollableFrame(win, fg_color=t.CARD, corner_radius=12)
-        panel.pack(fill="both", expand=True, padx=24, pady=(0, 24))
-
-        # Taille de l'interface
-        ctk.CTkLabel(panel, text="Taille de l'interface", font=t.font(14), text_color=t.TEXT).pack(anchor="w", pady=(8, 4))
-        scale = ctk.CTkOptionMenu(
-            panel, values=["75%", "80%", "90%", "100%", "120%"], font=t.font(13),
-            fg_color=t.CARD_HOVER, button_color=t.ACCENT, button_hover_color=t.ACCENT_HOVER,
-            command=lambda v: ctk.set_widget_scaling(int(v[:-1]) / 100),
-        )
-        scale.set("100%")
-        scale.pack(anchor="w")
-
-        # Toujours au premier plan
-        top = ctk.CTkSwitch(
-            panel, text="Toujours au premier plan", font=t.font(14), progress_color=t.ACCENT,
-            command=lambda: self.winfo_toplevel().attributes("-topmost", bool(top.get())),
-        )
-        if self.winfo_toplevel().attributes("-topmost"):
-            top.select()
-        top.pack(anchor="w", pady=(20, 4))

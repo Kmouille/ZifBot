@@ -37,7 +37,7 @@ class ServeurCard(ctk.CTkFrame):
 
 
         self.toggle_button = ctk.CTkButton(
-            self.details, text="Quitter", command=lambda: on_quitter(serveur_id, nom), width=170, fg_color=t.DANGER, hover_color="#ff7a87"
+            self.details, text="Retirer le bot du serveur", command=lambda: on_quitter(serveur_id, nom), width=170, fg_color=t.DANGER, hover_color="#ff7a87"
         )
         self.toggle_button.pack(anchor="w", padx=16, pady=(0, 12))
 
@@ -89,6 +89,16 @@ class ServeurFrame(t.BasePage):
         carte.pack(fill="x", pady=(0, 8))
 
     def quitter(self, id, nom):
+        t.confirm(
+            self,
+            f"Retirer le bot de « {nom} » ?",
+            f"Le bot quittera le serveur « {nom} ». Pour le remettre, un administrateur de ce serveur "
+            "devra l'inviter à nouveau.",
+            "Retirer le bot",
+            lambda: self._quitter_confirme(id, nom),
+        )
+
+    def _quitter_confirme(self, id, nom):
         bot.quitter_serveur(id)
         self.master.log(f"le bot a quitté le serv {nom}")
         self.after(1500, self.actualiser)

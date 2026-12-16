@@ -1,9 +1,6 @@
 import asyncio
 import logging
 import discord
-import os
-from pathlib import Path
-from dotenv import load_dotenv
 from discord.ext import commands
 
 client = None  # [AJOUT] bot en cours d'exécution, pour pouvoir l'arrêter depuis l'interface
@@ -40,21 +37,17 @@ class _TerminalHandler(logging.Handler):
 # [MODIF] paramètres optionnels, fournis par la page Configuration.
 # Renvoie False uniquement si le bot a planté de façon inattendue
 # (c'est ce qui déclenche le redémarrage automatique dans starts.py).
-def start(log, token=None, prefix=None, activity=None, verbose=False, command_callback=None):
+def start(log, token=None, activity=None, verbose=False, command_callback=None):
     global client
-    load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
-
-    token = token or os.getenv("DISCORD_TOKEN")
     if not token:
-        log("Erreur : DISCORD_TOKEN introuvable ")
+        log("Erreur : aucun token. Renseignez-le dans Configuration, ou dans la variable DISCORD_TOKEN.")
         return True
 
     log("Démarrage du bot...")
-    intents = discord.Intents.default()
-    intents.message_content = True
+    intents = discord.Intents.default()  # no privileged intent: the bot only uses slash commands and buttons
 
     bot_client = MonBot(
-        command_prefix=prefix or "!", intents=intents, log=log,
+        command_prefix=commands.when_mentioned, intents=intents, log=log,
         activity=discord.Game(activity) if activity else None,
         command_callback=command_callback
     )

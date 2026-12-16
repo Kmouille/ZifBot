@@ -56,7 +56,7 @@ class HomeFrame(t.BasePage):
 
         t.secondary_button(quick, "Configurer le bot", lambda: master.show("config")).pack(side="left", padx=(0, 10))
         t.secondary_button(quick, "Ouvrir le terminal", lambda: master.show("cmd")).pack(side="left",padx=(0, 10))
-        t.secondary_button(quick, "Vérouiller", lambda: self.app.locked()).pack(side="left")
+        t.secondary_button(quick, "Verrouiller le panneau", self.app.lock).pack(side="left")
 
         self._tick()
 

@@ -4,10 +4,12 @@ from customtkinter import CTk, set_appearance_mode
 
 from zifbot.panel.menu import MenuFrame
 from zifbot.panel.pages.terminal import CommandsFrame
-from zifbot.panel.pages.config import ConfigFrame, load_config
+from zifbot.panel.pages.config import ConfigFrame
 from zifbot.panel.pages.home import HomeFrame
 from zifbot.panel.pages.servers import ServeurFrame
-from zifbot.panel.lock import Verification
+from zifbot.panel.lock import LockScreen
+from zifbot.settings import load_settings
+from zifbot import migrate, token_store
 
 import zifbot.bot.runner as bot
 
@@ -45,6 +47,8 @@ class Window(CTk):
 
 
         self.bot_logs = queue.Queue()
+        self.unlocked_once = False
+        self.current_page = "home"
 
         self.frames = {
             "home": HomeFrame(self),
@@ -54,21 +58,33 @@ class Window(CTk):
         }
         self.menu = MenuFrame(self, self.frames)
 
-        self.locked()
-
-        if self.auto_lancer():
-            self.after(200, self.start_bot)
-
-    def on_unlocked(self):
-        pass
-
-    def locked(self):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self.display_bot_logs)
-        self.password = Verification(self, on_success=self.on_unlocked)
+        for message in migrate.migrate_legacy_files():
+            self.log(message)
+        self.lock()
+
+    # ── Verrouillage ───────────────────────────────────────────────────
+    def lock(self):
+        """Hide every page, so nothing behind the lock screen can be reached with Tab."""
+        self.menu.grid_remove()
+        for frame in self.frames.values():
+            frame.grid_remove()
+        LockScreen(self, on_unlocked=self.on_unlocked).show()
+
+    def on_unlocked(self):
+        self.menu.grid()
+        for frame in self.frames.values():
+            frame.grid()
+        self.show(self.current_page)
+        if not self.unlocked_once:
+            self.unlocked_once = True
+            if load_settings().auto_start:
+                self.start_bot()
 
     # ── Navigation / journal ───────────────────────────────────────────
     def show(self, name):
+        self.current_page = name
         self.menu.changer_main_frame(name)
 
     def log(self, text, level="info"):
@@ -97,9 +113,6 @@ class Window(CTk):
 
         self.after(100, self.display_bot_logs)
 
-    def auto_lancer(self):
-        return load_config()["auto_start"]
-
         # ── Démarrage / arrêt du bot ───────────────────────────────────────
     def toggle_bot(self):
         if self.bot_running:
@@ -120,22 +133,26 @@ class Window(CTk):
         """Exécuté dans un thread : bot.start() bloque jusqu'à l'arrêt du bot."""
         restarts = 0
         while True:
-            cfg = load_config()
+            cfg = load_settings()
+            try:
+                token = token_store.get_token()
+            except token_store.TokenStoreError as error:
+                self.bot_logs.put(f"Erreur : {error}")
+                break
             try:
                 ok = bot.start(
                     self.bot_logs.put,
-                    command_callback = self.command_discord_count,
-                    token=cfg["token"] or None,
-                    prefix=cfg["prefix"],
-                    activity=cfg["activity"] or None,
-                    verbose=cfg["verbose_logs"],
+                    command_callback=self.command_discord_count,
+                    token=token,
+                    activity=cfg.activity or None,
+                    verbose=cfg.verbose_logs,
                 )
             except Exception as e:
 
                 self.bot_logs.put(f"Erreur : {e}")
                 ok = False
 
-            if ok is not False or self.stop_requested or not cfg["auto_restart"]:
+            if ok is not False or self.stop_requested or not cfg.auto_restart:
                 break
             restarts += 1
             if restarts > MAX_RESTARTS:

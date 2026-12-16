@@ -1,224 +1,129 @@
-import hashlib   # fabrique l'empreinte (le "hash") du mot de passe
-import hmac      # sert uniquement à comparer deux empreintes en toute sécurité
-import json
-import os
+"""Lock screen shown over the panel: create the password on first launch, then ask for it."""
+
+from collections.abc import Callable
 
 import customtkinter as ctk
-import zifbot.panel.theme as t
 
-MAX_TENTATIVES = 5
-MIN_LONGUEUR = 4   # longueur minimale d'un nouveau mot de passe
-
-# Nombre de répétitions du calcul : plus il est grand, plus un attaquant est ralenti.
-# 200 000 prend environ 0,1 s sur un PC normal.
-ITERATIONS = 200_000
+from zifbot.panel import theme as t
+from zifbot.panel.auth import AuthFileError, PasswordStore, password_problem
 
 
-def _data_dir():
-    """Dossier où l'appli range ses données (ex. C:\\Users\\vous\\AppData\\Roaming\\ZifBot).
+class LockScreen(ctk.CTkFrame):
+    def __init__(self, master, on_unlocked: Callable[[], None], store: PasswordStore | None = None):
+        super().__init__(master, fg_color=t.SIDEBAR, corner_radius=0)
+        self.on_unlocked = on_unlocked
+        self.store = store or PasswordStore()
+        self.creating = not self.store.exists()
+        self.countdown_job: str | None = None
 
-    Pourquoi pas "à côté du script" ? Une fois transformé en .exe, le dossier du script
-    est temporaire et effacé à la fermeture : le mot de passe serait perdu à chaque fois.
-    """
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-    path = os.path.join(base, "ZifBot")
-    os.makedirs(path, exist_ok=True)   # crée le dossier s'il n'existe pas encore
-    return path
+        box = ctk.CTkFrame(self, fg_color="transparent")
+        box.pack(expand=True)
 
-
-AUTH_PATH = os.path.join(_data_dir(), "auth.json")
-
-
-# ══════════════════════════════════════════════════════════════════════
-#  PARTIE 1 : les fonctions de hachage (aucun rapport avec l'interface)
-# ══════════════════════════════════════════════════════════════════════
-
-def hash_password(password, salt, iterations=ITERATIONS):
-    """Transforme un mot de passe (texte) en empreinte (octets).
-
-    - password.encode() : hashlib travaille sur des octets, pas sur du texte
-    - salt : valeur aléatoire ajoutée au mot de passe avant le calcul
-    - le même mot de passe + le même sel donnent TOUJOURS la même empreinte
-    """
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
-
-
-def save_password(password):
-    """Crée auth.json à partir d'un mot de passe."""
-    salt = os.urandom(16)  # 16 octets aléatoires : le sel
-    data = {
-        # .hex() transforme les octets en texte, car JSON ne sait stocker que du texte
-        "salt": salt.hex(),
-        "hash": hash_password(password, salt).hex(),
-        "iterations": ITERATIONS,
-    }
-    with open(AUTH_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-
-def load_auth():
-    """Lit auth.json et renvoie (sel, empreinte, nombre d'itérations)."""
-    try:
-        with open(AUTH_PATH, encoding="utf-8") as f:
-            data = json.load(f)
-        # bytes.fromhex() fait le chemin inverse de .hex() : texte -> octets
-        return bytes.fromhex(data["salt"]), bytes.fromhex(data["hash"]), data["iterations"]
-    except (OSError, ValueError, KeyError) as exc:
-        raise RuntimeError(
-            f"auth.json illisible ({type(exc).__name__}) : supprimez {AUTH_PATH} pour recréer le mot de passe"
-        ) from exc
-
-
-# ══════════════════════════════════════════════════════════════════════
-#  PARTIE 2 : l'écran (interface customtkinter)
-#  Même classe pour les deux cas :
-#    - auth.json n'existe pas -> mode "création" (premier lancement)
-#    - auth.json existe       -> mode "vérification"
-# ══════════════════════════════════════════════════════════════════════
-
-class Verification:
-
-    def __init__(self, master, on_success=None):
-        self.master = master
-        self.on_success = on_success
-        self.tentatives_restantes = MAX_TENTATIVES
-
-        # Premier lancement ? Il n'y a pas encore de fichier de mot de passe.
-        self.creation = not os.path.exists(AUTH_PATH)
-        if not self.creation:
-            # On charge le sel et l'empreinte UNE fois. Le vrai mot de passe n'existe
-            # nulle part : on ne connaît que son empreinte.
-            self.salt, self.empreinte, self.iterations = load_auth()
-
-        self.overlay = ctk.CTkFrame(
-            master=master,
-            fg_color=t.SIDEBAR,
-            corner_radius=0,
-        )
-        self.overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
-        self.overlay.lift()
-
-        # Frame invisible pour centrer / organiser les éléments sans bordure ni fond distinct
-        self.frame = ctk.CTkFrame(
-            master=self.overlay,
-            fg_color="transparent",
-            border_width=0,
-        )
-        self.frame.pack(expand=True)
-
-        self.titre = ctk.CTkLabel(
-            self.frame,
-            text="Créer un mot de passe" if self.creation else "Accès protégé",
+        ctk.CTkLabel(
+            box,
+            text="Créer le mot de passe du panneau" if self.creating else "Panneau verrouillé",
             font=t.font(24, "bold"),
             text_color=t.TEXT,
-        )
-        self.titre.pack(pady=(0, 6))
-
-        self.sous_titre = ctk.CTkLabel(
-            self.frame,
+        ).pack(pady=(0, 6))
+        ctk.CTkLabel(
+            box,
             text=(
-                "Premier lancement : choisissez le mot de passe du pannel"
-                if self.creation
-                else "Entrez le mot de passe pour déverrouiller le pannel"
+                "Premier lancement : choisissez un mot de passe pour ce panneau."
+                if self.creating
+                else "Entrez le mot de passe pour déverrouiller le panneau."
             ),
             font=t.font(13),
             text_color=t.MUTED,
-        )
-        self.sous_titre.pack(pady=(0, 18))
+        ).pack(pady=(0, 18))
 
-        self.entre = ctk.CTkEntry(
-            self.frame,
-            placeholder_text="Nouveau mot de passe" if self.creation else "Entrez le password",
-            show="•",
-            width=260,
-            font=t.font(13),
-            text_color=t.TEXT,
-            fg_color=t.BG,
-            border_color=t.BORDER,
-        )
-        self.entre.pack(pady=(0, 12))
+        self.password_entry = self._labelled_entry(box, "Mot de passe")
+        self.confirmation_entry = self._labelled_entry(box, "Confirmer le mot de passe") if self.creating else None
 
-        if self.creation:
-            # Deuxième champ : une faute de frappe vous enfermerait dehors
-            self.confirmation = ctk.CTkEntry(
-                self.frame,
-                placeholder_text="Confirmez le mot de passe",
-                show="•",
-                width=260,
-                font=t.font(13),
-                text_color=t.TEXT,
-                fg_color=t.BG,
-                border_color=t.BORDER,
-            )
-            self.confirmation.pack(pady=(0, 12))
-            self.entre.bind("<Return>", lambda event: self.confirmation.focus())  # Entrée : champ suivant
-            self.confirmation.bind("<Return>", lambda event: self.valider())
+        if self.confirmation_entry is not None:
+            confirmation_entry = self.confirmation_entry
+            self.password_entry.bind("<Return>", lambda _event: confirmation_entry.focus())
+            confirmation_entry.bind("<Return>", lambda _event: self.submit())
         else:
-            self.entre.bind("<Return>", lambda event: self.valider())
+            self.password_entry.bind("<Return>", lambda _event: self.submit())
 
-        self.validate_button = t.primary_button(
-            self.frame,
-            text="Créer" if self.creation else "Validez",
-            command=self.valider,
+        self.submit_button = t.primary_button(
+            box, "Créer le mot de passe" if self.creating else "Déverrouiller", self.submit, width=260
         )
-        self.validate_button.pack(pady=(0, 10))
+        self.submit_button.pack(pady=(6, 10))
 
-        self.status_label = ctk.CTkLabel(
-            self.frame,
-            text="",
-            font=t.font(12),
-            text_color=t.DANGER,
+        self.error_label = ctk.CTkLabel(box, text="", font=t.font(13), text_color=t.DANGER_TEXT, wraplength=320)
+        self.error_label.pack()
+
+    def _labelled_entry(self, parent, label: str) -> ctk.CTkEntry:
+        ctk.CTkLabel(parent, text=label, font=t.font(13), text_color=t.MUTED, anchor="w").pack(fill="x")
+        entry = ctk.CTkEntry(
+            parent, show="•", width=260, height=38, font=t.font(14),
+            text_color=t.TEXT, fg_color=t.BG, border_color=t.INPUT_BORDER,
         )
-        self.status_label.pack()
+        entry.pack(pady=(2, 12))
+        return entry
 
-        self.entre.focus()  # le curseur est directement dans le champ
+    def show(self) -> None:
+        self.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.lift()
+        self.password_entry.delete(0, "end")
+        self.after(50, self.password_entry.focus)
 
-    def valider(self):
-        """Appelée par le bouton et la touche Entrée : choisit quoi faire selon le mode."""
-        if self.creation:
-            self.creer()
+    def submit(self) -> None:
+        if self.creating:
+            self._create()
         else:
-            self.verifier()
+            self._verify()
 
-    # ── Mode création ──────────────────────────────────────────────────
-    def creer(self):
-        mdp = self.entre.get()
-        if len(mdp) < MIN_LONGUEUR:
-            self.status_label.configure(text=f"Au moins {MIN_LONGUEUR} caractères.")
+    def _create(self) -> None:
+        if self.confirmation_entry is None:
             return
-        if mdp != self.confirmation.get():
-            self.confirmation.delete(0, "end")
-            self.status_label.configure(text="Les deux saisies sont différentes.")
+        password = self.password_entry.get()
+        problem = password_problem(password, self.confirmation_entry.get())
+        if problem:
+            self.confirmation_entry.delete(0, "end")
+            self._error(problem)
             return
         try:
-            save_password(mdp)
-        except OSError as e:
-            self.status_label.configure(text=f"Enregistrement impossible : {e}")
+            self.store.create(password)
+        except OSError as error:
+            self._error(f"Enregistrement impossible : {error}")
             return
-        self.unlock()   # le mot de passe est créé : on ouvre directement le pannel
+        self._unlock()
 
-    # ── Mode vérification ──────────────────────────────────────────────
-    def verifier(self):
-        # 1) on hache ce que l'utilisateur vient de taper, avec LE MÊME sel
-        saisie = hash_password(self.entre.get(), self.salt, self.iterations)
-
-        # 2) on compare les deux empreintes (compare_digest : comparaison sûre)
-        if hmac.compare_digest(saisie, self.empreinte):
-            self.unlock()
+    def _verify(self) -> None:
+        self._error("Vérification…", colour=t.MUTED)
+        self.update_idletasks()  # the hash takes a fraction of a second: show that something happens
+        try:
+            result = self.store.verify(self.password_entry.get())
+        except (AuthFileError, OSError) as error:
+            self._error(str(error))
+            return
+        self.password_entry.delete(0, "end")
+        if result.unlocked:
+            self._unlock()
+        elif result.locked_for_seconds:
+            self._start_countdown(result.locked_for_seconds)
         else:
-            self.tentatives_restantes -= 1
-            self.entre.delete(0, "end")
-            if self.tentatives_restantes > 0:
-                self.status_label.configure(
-                    text=f"Mot de passe incorrect ({self.tentatives_restantes} essai(s) restant(s))."
-                )
-            else:
-                self.status_label.configure(text="Trop de tentatives. Fermeture…")
-                self.entre.configure(state="disabled")
-                self.validate_button.configure(state="disabled")
-                self.master.after(1200, self.master.destroy)
+            self._error(f"Mot de passe incorrect. Encore {result.attempts_before_lockout} essai(s) avant un blocage.")
 
-    def unlock(self):
-        self.overlay.destroy()
-        if callable(self.on_success):
-            self.on_success()
+    def _start_countdown(self, seconds: int) -> None:
+        self.submit_button.configure(state="disabled")
+        self.password_entry.configure(state="disabled")
+        if seconds <= 0:
+            self.submit_button.configure(state="normal")
+            self.password_entry.configure(state="normal")
+            self._error("")
+            self.password_entry.focus()
+            return
+        self._error(f"Trop d'essais. Réessayez dans {seconds} s.")
+        self.countdown_job = self.after(1000, self._start_countdown, seconds - 1)
+
+    def _error(self, text: str, colour: str = t.DANGER_TEXT) -> None:
+        self.error_label.configure(text=text, text_color=colour)
+
+    def _unlock(self) -> None:
+        if self.countdown_job:
+            self.after_cancel(self.countdown_job)
+        self.destroy()  # a fresh screen is built on the next lock, in the right mode
+        self.on_unlocked()

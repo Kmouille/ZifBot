@@ -14,6 +14,10 @@ MUTED = "#8b8ba6"
 OK = "#3ddc97"
 DANGER = "#ff5c6c"
 WARN = "#ffb84d"
+DANGER_TEXT = DANGER
+INPUT_BORDER = "#6a6a8c"  # 3:1 against BG and CARD
+DANGER_FILL = "#c62f3d"  # white text on it: 5.42:1
+DANGER_FILL_HOVER = "#a82835"
 
 # ── Polices ────────────────────────────────────────────────────────────
 if sys.platform.startswith("win"):
@@ -72,6 +76,47 @@ def primary_button(master, text, command, **kwargs):
 def secondary_button(master, text, command, **kwargs):
     opts = dict(
         font=font(14), fg_color=CARD_HOVER, hover_color=BORDER, text_color=TEXT,
+        corner_radius=8, height=38,
+    )
+    opts.update(kwargs)
+    return ctk.CTkButton(master, text=text, command=command, **opts)
+
+def confirm(master, title, message, confirm_text, on_confirm):
+    """Modal question for an irreversible action. Cancel is the default: Escape or closing the window cancels."""
+    dialog = ctk.CTkToplevel(master, fg_color=BG)
+    dialog.title(title)
+    dialog.resizable(False, False)
+    dialog.transient(master.winfo_toplevel())
+
+    ctk.CTkLabel(dialog, text=title, font=font(18, "bold"), text_color=TEXT, anchor="w").pack(
+        fill="x", padx=24, pady=(20, 8)
+    )
+    ctk.CTkLabel(
+        dialog, text=message, font=font(14), text_color=TEXT, justify="left", anchor="w", wraplength=380
+    ).pack(fill="x", padx=24)
+
+    def close():
+        dialog.grab_release()
+        dialog.destroy()
+
+    def accept():
+        close()
+        on_confirm()
+
+    row = ctk.CTkFrame(dialog, fg_color="transparent")
+    row.pack(fill="x", padx=24, pady=20)
+    danger_button(row, confirm_text, accept).pack(side="right")
+    secondary_button(row, "Annuler", close).pack(side="right", padx=(0, 10))
+
+    dialog.bind("<Escape>", lambda _event: close())
+    dialog.protocol("WM_DELETE_WINDOW", close)
+    dialog.after(100, lambda: (dialog.grab_set(), dialog.focus_force()))
+    return dialog
+
+
+def danger_button(master, text, command, **kwargs):
+    opts = dict(
+        font=font(14, "bold"), fg_color=DANGER_FILL, hover_color=DANGER_FILL_HOVER, text_color="#ffffff",
         corner_radius=8, height=38,
     )
     opts.update(kwargs)

@@ -26,7 +26,7 @@ class MenuFrame(ctk.CTkFrame):
             btn = ctk.CTkButton(
                 self, text=label, anchor="w", height=42, corner_radius=8,
                 font=t.font(15), fg_color="transparent", text_color=t.MUTED,
-                hover_color=t.CARD, command=lambda k=key: self.changer_main_frame(k),
+                hover_color=t.CARD, command=lambda k=key: self.master.show(k),
             )
             btn.pack(fill="x", padx=16, pady=3)
             self.buttons[key] = btn

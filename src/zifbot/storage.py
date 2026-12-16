@@ -9,7 +9,7 @@ import aiosqlite
 from zifbot import paths
 
 DATABASE_FILE_NAME = "zifbot.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -38,6 +38,20 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 CREATE INDEX IF NOT EXISTS tickets_open_by_owner ON tickets (guild_id, owner_id) WHERE status = 'open';
 """
+
+
+# Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS skips a table that exists, so a file made
+# by an older version gets them here. Checked by name, so a file at any version (or a fresh one) ends up the same.
+ADDED_COLUMNS = (("tickets", "warning_message_id", "INTEGER"),)
+
+
+async def migrate_schema(connection: aiosqlite.Connection) -> None:
+    for table, column, column_type in ADDED_COLUMNS:
+        async with connection.execute(f"PRAGMA table_info({table})") as cursor:
+            existing = {row[1] for row in await cursor.fetchall()}
+        if column not in existing:
+            await connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
+    await connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 @dataclass(frozen=True)
@@ -76,8 +90,8 @@ class Storage:
     async def open(cls, path: Path | None = None) -> "Storage":
         connection = await aiosqlite.connect(path or database_path())
         connection.row_factory = aiosqlite.Row
-        await connection.executescript(SCHEMA)
-        await connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        await connection.executescript(SCHEMA)  # creates what is missing, never changes an existing table
+        await migrate_schema(connection)
         await connection.commit()
         return cls(connection)
 
